@@ -173,6 +173,7 @@ var screen: Vector2                     # 1920x1080, HUD space
 var arena: Rect2                        # 960x540, world space
 var world: Node2D                       # everything gameplay lives under here
 var dungeon: Dungeon
+var look: Look                          # everything about how this looks
 var player: Player
 var enemies: Array[Enemy] = []
 var bullets: Array[Bullet] = []
@@ -218,16 +219,6 @@ var _mouse_last := Vector2(-9999.0, -9999.0)
 var _drawn_hover := -2
 var _portraits: Array = []
 var _embers: Array = []
-# Impact blasts, drawn for a moment after they land. The game had no hit
-# feedback beyond a flash, and an area effect nobody can see is an area effect
-# nobody believes in.
-var _bursts: Array = []
-const BURST_LIFE := 0.26
-# Bursts happen in WORLD space, but main._draw is the HUD and draws unscaled.
-# Rather than convert coordinates by hand -- which would then have to be redone
-# every time the view or the scale changed -- they get their own node under the
-# world and inherit its transform for free.
-var _burst_layer: Node2D
 var _font: Font
 
 
@@ -246,10 +237,11 @@ func _ready() -> void:
 	world.add_child(dungeon)
 	dungeon.setup(arena.size)
 
-	_burst_layer = Node2D.new()
-	_burst_layer.z_index = 5          # over the floor and the dead, under the HUD
-	world.add_child(_burst_layer)
-	_burst_layer.draw.connect(_draw_bursts)
+	# Before anything that stands on the floor, because they ask it what they
+	# are made of as they arrive.
+	look = Look.new()
+	add_child(look)
+	look.setup(self)
 
 	player = Player.new()
 	player.position = arena.size * 0.5
@@ -302,12 +294,14 @@ func view_size() -> Vector2:
 	return screen / WORLD_SCALE
 
 
-# Where the view is centred: on the player, but never past the map edges.
+# Where the view is centred: on the player, but never past the chapel walls.
 func view_centre() -> Vector2:
 	var half := view_size() * 0.5
+	var lo := half - Vector2(Dungeon.WALL_SIDE, Dungeon.WALL_TOP)
+	var hi := arena.size - half + Vector2(Dungeon.WALL_SIDE, Dungeon.WALL_BOTTOM)
 	return Vector2(
-		clampf(player.position.x, half.x, maxf(half.x, arena.size.x - half.x)),
-		clampf(player.position.y, half.y, maxf(half.y, arena.size.y - half.y)))
+		clampf(player.position.x, lo.x, maxf(lo.x, hi.x)),
+		clampf(player.position.y, lo.y, maxf(lo.y, hi.y)))
 
 
 func view_rect() -> Rect2:
@@ -527,7 +521,6 @@ func _tick_playing(delta: float) -> void:
 	_move_bullets(delta)
 	_move_foe_bullets(delta)
 	_reap_enemies()
-	_tick_bursts(delta)
 	_move_orbs(delta)
 	_move_coins(delta)
 	_move_chests(delta)
@@ -728,6 +721,7 @@ func _fire_melee(w: Weapon, bi: int, bolt: Dictionary, reach: float) -> void:
 	w.note_bolt_fired(bi, 1.0 / player.effective_rate_of(w, bolt))
 	player.note_cast()
 	Audio.play(String(bolt.get("sfx", "swing")))
+	look.vfx.cut(player.position, w.aim.x < 0.0, reach_b, half_h, bool(bolt.get("heavy", false)))
 	_swing(w, reach_b, half_h, bolt)
 
 
@@ -753,6 +747,7 @@ func _fire_ranged(w: Weapon, bi: int, bolt: Dictionary, reach: float) -> void:
 	w.note_bolt_fired(bi, 1.0 / player.effective_rate_of(w, bolt))
 	player.note_cast()
 	Audio.play(String(bolt.get("sfx", "shoot_cinder")))
+	look.vfx.let_fly(String(bolt.get("fx", "")), w.muzzle, w.aim)
 	_shoot(w, bolt, targets)
 
 
@@ -810,6 +805,7 @@ func _swing(w: Weapon, reach: float, half_h: float, bolt: Dictionary) -> void:
 			continue
 		if _melee_hits(w, reach, half_h, e):
 			e.take_damage(dmg, crit, push)
+			look.vfx.slashed(Vfx.chest_of(e), w.aim, crit)
 
 
 func _shoot(w: Weapon, bolt: Dictionary, targets: Array) -> void:
@@ -848,6 +844,7 @@ func _shoot(w: Weapon, bolt: Dictionary, targets: Array) -> void:
 		# Area widens the blast the same way it widens a swing.
 		b.splash = float(bolt.get("splash", 0.0)) * (1.0 + player.area_pct)
 		b.splash_mult = float(bolt.get("splash_mult", 0.5))
+		b.fx = String(bolt.get("fx", ""))
 
 		# Committed the instant the bullet exists, so the next bolt fired this
 		# frame -- and every frame until it lands -- can see this one is taken.
@@ -1020,6 +1017,7 @@ func _move_bullets(delta: float) -> void:
 	var bounds := arena.grow(40.0)
 	for b in bullets:
 		b.position += b.velocity * delta
+		b.flown += b.velocity.length() * delta
 		b.advance(delta)
 		b.life -= delta
 		if b.life <= 0.0 or not bounds.has_point(b.position):
@@ -1035,6 +1033,7 @@ func _move_bullets(delta: float) -> void:
 				Audio.play("enemy_hit", 0.13)
 				e.take_damage(b.damage, b.crit, b.velocity.normalized() * player.knockback)
 				b.hit_ids.append(e.get_instance_id())
+				look.vfx.strike(b.position, b.velocity.normalized(), b.fx, b.splash, b.crit)
 				if b.splash > 0.0:
 					_splash(b, e)
 
@@ -1076,7 +1075,6 @@ func _splash(b: Bullet, hit: Enemy) -> void:
 		if d > b.splash + e.radius:
 			continue
 		e.take_damage(share, false, (e.position - b.position).normalized() * player.knockback * 0.5)
-	_bursts.append({"pos": b.position, "r": b.splash, "t": 0.0})
 
 
 # A claim has to be given back exactly once, on every path that ends it: the
@@ -1098,6 +1096,7 @@ func _reap_enemies() -> void:
 	for e in enemies:
 		if e.hp <= 0 and not e.is_dying:
 			e.begin_death()
+			look.vfx.foe_fall(e)
 			Audio.play("enemy_die", 0.11)
 			if e.is_boss:
 				_drop_cursed_chest(e.position)
@@ -1163,6 +1162,8 @@ func _foe_throw(e: Enemy) -> void:
 	b.size = float(spec.get("bolt_size", 6.0))
 	b.life = (e.standoff() * 1.6) / maxf(b.velocity.length(), 1.0)
 	b.tint = Palette.BLOOD_BRIGHT
+	b.fx = "hex"
+	look.vfx.foe_throw(b.position, b.velocity.normalized())
 	world.add_child(b)
 	foe_bullets.append(b)
 
@@ -1170,6 +1171,7 @@ func _foe_throw(e: Enemy) -> void:
 # The blow lands when the wind-up ends, and only if you are still inside the
 # arc -- which is what makes the telegraph mean something.
 func _foe_swing(e: Enemy) -> void:
+	look.vfx.swing_land(e.position, e.swing_reach())
 	if player.position.distance_to(e.position) > e.swing_reach() + Player.RADIUS:
 		return
 	player.take_damage(maxi(1, roundi(float(e.damage) * float(e.melee_attack.get("damage_mult", 1.0)))))
@@ -1180,6 +1182,7 @@ func _move_foe_bullets(delta: float) -> void:
 	var bounds := arena.grow(60.0)
 	for b in foe_bullets:
 		b.position += b.velocity * delta
+		b.flown += b.velocity.length() * delta
 		b.life -= delta
 		if b.life <= 0.0 or not bounds.has_point(b.position):
 			spent.append(b)
@@ -1233,32 +1236,6 @@ func _move_coins(delta: float) -> void:
 		run_gold += c.value
 		Profile.bank(c.value)
 		c.queue_free()
-
-
-# A flame going out: a ring that opens and fades, with a hot centre that does
-# not. Drawn rather than particled, like everything else here.
-func _draw_bursts() -> void:
-	for b in _bursts:
-		var k: float = float(b["t"]) / BURST_LIFE
-		var fade := 1.0 - k
-		var r: float = float(b["r"]) * (0.40 + 0.75 * k)
-		var at: Vector2 = b["pos"]
-		_burst_layer.draw_circle(at, r * 0.92, Color(Palette.BLOOD, 0.16 * fade))
-		_burst_layer.draw_arc(at, r, 0.0, TAU, 18, Color(Palette.BLOOD_BRIGHT, 0.65 * fade), 2.0)
-		_burst_layer.draw_circle(at, r * 0.28 * fade, Color(1.0, 0.86, 0.62, 0.75 * fade))
-
-
-func _tick_bursts(delta: float) -> void:
-	var i := _bursts.size() - 1
-	while i >= 0:
-		_bursts[i]["t"] = float(_bursts[i]["t"]) + delta
-		if float(_bursts[i]["t"]) >= BURST_LIFE:
-			_bursts.remove_at(i)
-		i -= 1
-	# Only ask for a frame while there is something to show -- an empty layer
-	# redrawing sixty times a second is the cost this project keeps paying for.
-	if _burst_layer != null and not _bursts.is_empty():
-		_burst_layer.queue_redraw()
 
 
 func _move_orbs(delta: float) -> void:
@@ -1439,7 +1416,6 @@ func _clear_field() -> void:
 	for b in bullets:
 		b.queue_free()
 	bullets.clear()
-	_bursts.clear()
 	for b in foe_bullets:
 		b.queue_free()
 	foe_bullets.clear()

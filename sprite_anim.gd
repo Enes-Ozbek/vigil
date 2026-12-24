@@ -71,13 +71,16 @@ func finished() -> bool:
 	return not loop and time * fps >= float(frames)
 
 
+# Where the visible frame sits in the sheet.
+func frame_rect() -> Rect2:
+	return Rect2(Vector2(float(frame_index() * frame_size.x), float(row * frame_size.y)),
+		Vector2(frame_size))
+
+
 func draw_on(ci: CanvasItem, at: Vector2, flip: bool, tint := Color.WHITE) -> void:
 	if texture == null:
 		return
-	var f := frame_index()
-	var src := Rect2(
-		float(f * frame_size.x), float(row * frame_size.y),
-		float(frame_size.x), float(frame_size.y))
+	var src := frame_rect()
 
 	# Flip by mirroring the transform around the pivot, so the sprite turns on
 	# the spot instead of sliding sideways.

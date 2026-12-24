@@ -43,6 +43,13 @@ var _anim: SpriteAnim = null
 var _face_left := false
 var _drawn_hurt := false
 
+# How much of it is here yet. It condenses out of the dark rather than popping
+# into being, and it comes apart the same way: creature.gdshader dissolves
+# anything drawn at less than full alpha.
+const ARRIVE_TIME := 0.38
+var _here := 0.0
+var _drawn_here := -1.0
+
 # Arrows that stopped in this body and stayed there. Each is stored in the
 # sprite's UNFLIPPED space, so they turn with the creature when it turns.
 # They fall away when it starts to die -- arrows hanging in the air over a
@@ -58,6 +65,7 @@ static var _body_rects := {}
 func _ready() -> void:
 	z_index = -1
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	Look.dress(self)
 
 
 # All per-vigil difficulty scaling lives here. This is the first knob to play
@@ -92,6 +100,7 @@ func tick(delta: float, face_left: bool) -> void:
 	fire_cooldown = maxf(0.0, fire_cooldown - delta)
 	knock = knock.move_toward(Vector2.ZERO, 600.0 * delta)
 	windup = maxf(0.0, windup - delta)
+	_here = minf(1.0, _here + delta / ARRIVE_TIME)
 	# Redrawing is not free, and a late vigil holds close to two hundred of
 	# these. Nothing in here MOVES the sprite -- a Node2D's position is a
 	# transform the renderer reapplies to the command list it already has -- so
@@ -121,8 +130,22 @@ func tick(delta: float, face_left: bool) -> void:
 		_drawn_hurt = hurt
 		dirty = true
 
+	var whole := _wholeness()
+	if whole != _drawn_here:
+		_drawn_here = whole
+		dirty = true
+
 	if dirty:
 		queue_redraw()
+
+
+# 1 when it is all here, less while it is arriving or coming apart. The last
+# part of the death animation is the part that dissolves.
+func _wholeness() -> float:
+	if is_dying and _anim != null:
+		var k := _anim.time * _anim.fps / float(maxi(_anim.frames, 1))
+		return 1.0 - smoothstep(0.45, 1.0, k)
+	return _here
 
 
 func is_ranged() -> bool:
@@ -299,7 +322,10 @@ func death_finished() -> bool:
 
 func _draw() -> void:
 	if _anim != null:
-		var tint := Color(1.0, 0.45, 0.45) if _hurt_flash > 0.0 else Color.WHITE
+		# Above 1.0 the creature shader burns it toward white. A hit is a flash
+		# of light on something dark, and red already means something else here.
+		var tint := Color(1.75, 1.75, 1.75) if _hurt_flash > 0.0 and not is_dying else Color.WHITE
+		tint.a = _wholeness()
 		_anim.draw_on(self, Vector2.ZERO, _face_left, tint)
 		_draw_stuck()
 		return

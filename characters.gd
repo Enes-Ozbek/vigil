@@ -55,6 +55,7 @@ const ALL := [
 			"bolts": [
 				{
 					"name": "Cinder",
+					"fx": "cinder",       # how it looks: SHOTS in look/vfx.gd
 					"sfx": "shoot_cinder",
 					"sprite": "res://assets/necro_flame.png",
 					"align": true,        # a flame points where it is going
@@ -80,6 +81,7 @@ const ALL := [
 				},
 				{
 					"name": "Bound Skull",
+					"fx": "skull",
 					"sfx": "shoot_skull",
 					# It leaps to whatever is nearest once it lands, so sending
 					# it at the nearest thing wastes the bounce on ground the
@@ -142,6 +144,7 @@ const ALL := [
 				},
 				{
 					"name": "Moonfall",
+					"heavy": true,        # the big crescent, and the moon breaking
 					"damage_mult": 2.4,
 					"rate_mult": 0.35,    # a slow, heavy sweep
 					"reach_mult": 1.7,
@@ -149,6 +152,7 @@ const ALL := [
 				},
 				{
 					"name": "Sever",
+					"fx": "sever",
 					"sfx": "shoot_arrow",
 					# The Vessel can only cut sideways. This is the answer to
 					# everything standing above or below him -- a thrown blade
@@ -209,11 +213,11 @@ const ALL := [
 				# The art points right (art_forward 0). art_scale only lengthens
 				# the DRAWN arrow to ~16 world units, about a third of the
 				# sprite; the hit circle is the plain RADIUS of 4.
-				{"name": "Bone Arrow", "damage_mult": 1.0, "rate_mult": 1.0,
+				{"name": "Bone Arrow", "fx": "arrow", "damage_mult": 1.0, "rate_mult": 1.0,
 					"pierce": 0, "no_pierce": true, "sticks": true,
 					"sfx": "shoot_arrow", "sprite": ARROW, "align": true, "art_forward": 0.0,
 					"art_scale": 2.0},
-				{"name": "Spite", "damage_mult": 1.45, "rate_mult": 0.6,
+				{"name": "Spite", "fx": "spite", "damage_mult": 1.45, "rate_mult": 0.6,
 					"pierce": 0, "no_pierce": true, "sticks": true,
 					"sfx": "shoot_arrow", "sprite": ARROW, "align": true, "art_forward": 0.0,
 					"art_scale": 2.0},

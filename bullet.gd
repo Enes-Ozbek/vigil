@@ -48,6 +48,12 @@ var art_scale := 1.0
 # Stays in the enemy it stops in, drawn there until that enemy dies.
 var sticks := false
 
+# Which effect it flies as, by name -- see SHOTS in look/vfx.gd, which draws it.
+# Empty means "just the sprite", which is what it always was.
+var fx := ""
+var flown := 0.0           # how far it has come, so a trail knows how long to be
+var dropped := 0.0         # where along the way it last left something behind
+
 # A projectile may be animated rather than a single frame.
 var frames := 1
 var frame_size := Vector2i.ZERO
@@ -75,6 +81,11 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
+# The effect IS the projectile: a flame has no object inside it to draw.
+func is_bare() -> bool:
+	return fx != "" and bool(Vfx.SHOTS.get(fx, {}).get("bare", false))
+
+
 func advance(delta: float) -> void:
 	if texture == null:
 		return
@@ -95,6 +106,8 @@ static func content_rect(tex: Texture2D) -> Rect2i:
 
 
 func _draw() -> void:
+	if is_bare():
+		return
 	if texture != null:
 		if frames > 1 and frame_size != Vector2i.ZERO:
 			_draw_animated()

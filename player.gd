@@ -92,6 +92,7 @@ var _dead := false
 func _ready() -> void:
 	z_index = -1              # keep the HUD drawn on top of us
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	Look.dress(self)
 	hp = max_hp
 
 

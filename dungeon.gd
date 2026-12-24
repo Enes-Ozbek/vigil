@@ -1,217 +1,252 @@
 class_name Dungeon
 extends Node2D
 
-# The ruined chapel floor the whole game is fought on.
+# The ruined chapel the whole game is fought in.
 #
-# Drawn, not tiled from an asset -- flagstones, cracks, rubble, a wall band and
-# braziers, all procedural. The vignette lives in main.gd instead, because it
-# frames the VIEW rather than the map. Everything is generated ONCE from a fixed seed
-# in setup() and only iterated during _draw, so the layout never shimmers
-# between frames and the per-frame cost stays flat.
+# The stone itself is a painting (tools/build_chapel_floor.py) relit every frame
+# by look/chapel.gdshader, so it costs one draw call however large the arena
+# gets. What this file owns is everything in the room that MOVES: the glass, the
+# rose set into the middle of the floor, and the candles.
 #
-# Colour discipline: the floor is built entirely out of VOID-family values from
-# palette.gd, so it can never compete with the sprites for attention. The only
-# actual colour down here is brazier light, and that is BLOOD.
+# Colour discipline: the room is moon-blue and stone-grey and nothing else. The
+# braziers it used to have were red discs with a pale middle, which is also a
+# fair description of a Hollow Mage's bolt. Candles are gold, and gold is never
+# the thing that is hurting you. See docs/STYLE.md.
 
-const TILE := 48.0
-const WALL_THICK := 20.0
-const SEED := 20260820
+# How much wall is painted past each edge of the arena, in world units. The view
+# is allowed to run out this far (main.view_centre) so there IS an edge to see.
+# tools/build_chapel_floor.py states the same three numbers.
+const WALL_TOP := 96.0
+const WALL_SIDE := 40.0
+const WALL_BOTTOM := 40.0
 
-var size := Vector2(960, 540)
+# The arena the painting was made for. A different MAP_SCREENS stretches it to
+# fit, which still plays; re-running the painter is what makes it look right.
+const PAINTED := Vector2(1920.0, 1080.0)
 
-var _tiles: Array = []        # {rect, colour}
-var _cracks: Array = []       # PackedVector2Array polylines
-var _rubble: Array = []       # {pos, radius, colour}
-var _braziers: Array = []     # {pos, phase, rate}
+const ROSE_RADIUS := 196.0
+
+const LOOK := "res://assets/look/"
+const GLASS_FRAME := Vector2(60.0, 74.0)
+const GLASS_COUNT := 8
+
+# Where the wicks are in each cluster of candles.png, measured from the middle
+# of the wax. build_chapel_props.py prints this table; do not edit it by hand.
+const CANDLE_CELL := Vector2(40.0, 32.0)
+const CANDLE_TIPS := [
+	[Vector2(-7.0, -13.0), Vector2(6.5, -9.0), Vector2(0.5, -15.0), Vector2(10.0, -6.0), Vector2(-11.0, -6.0)],
+	[Vector2(-1.5, -15.0), Vector2(7.0, -11.0), Vector2(-7.5, -7.0)],
+	[Vector2(-9.0, -8.0), Vector2(-4.0, -13.0), Vector2(3.5, -17.0), Vector2(9.0, -11.0), Vector2(0.5, -7.0), Vector2(13.5, -4.0)],
+	[Vector2(0.0, -12.0), Vector2(8.0, -6.0), Vector2(-8.0, -4.0)],
+	[Vector2(-6.0, -18.0), Vector2(0.5, -12.0), Vector2(7.0, -14.0), Vector2(-10.0, -10.0), Vector2(11.0, -7.0)],
+	[Vector2(-2.5, -10.0), Vector2(4.5, -13.0), Vector2(-8.5, -4.0), Vector2(10.0, -7.0)],
+]
+const FLAME_CELL := Vector2(12.0, 18.0)
+const FLAME_FRAMES := 10
+const FLAME_HZ := 12.0
+
+# Somebody has been tending this place. Eight clusters stand round the rose;
+# the rest are at the feet of the buttresses, along the walls, and on graves.
+const CANDLES := [
+	Vector2(240, 24), Vector2(480, 22), Vector2(720, 24), Vector2(1200, 24),
+	Vector2(1440, 22), Vector2(1680, 24),
+	Vector2(28, 300), Vector2(30, 792), Vector2(1892, 300), Vector2(1890, 792),
+	Vector2(236, 1052), Vector2(700, 1056), Vector2(1220, 1056), Vector2(1684, 1052),
+	Vector2(466, 322), Vector2(632, 746), Vector2(1290, 338), Vector2(1532, 756),
+	Vector2(208, 712), Vector2(1738, 280), Vector2(1140, 936), Vector2(484, 982),
+]
+const RING_RADIUS := 262.0
+
+const GOLD := Color(1.00, 0.66, 0.30)
+
+var size := PAINTED
+var hour := {}
+
+# What the player can currently see, in world units. Anything off it is skipped.
+var view := Rect2()
+
+var rose: Rose
+
+var _candles: Array = []       # {pos, kind, phase, burn, want, wait}
 var _t := 0.0
+var _flame_step := -1
 
-# What the player can currently see, in world units. Everything off it is
-# skipped, so the per-frame cost stays flat however large the arena gets.
-# Set by main each frame; a zero rect means "draw everything".
-var view := Rect2():
-	set(v):
-		# Scrolling the world moves this node's TRANSFORM, which the renderer
-		# reapplies to the command list it already has -- so a moving view is
-		# not by itself a reason to redraw. Only a view that has moved far
-		# enough to expose ground the last cull threw away is.
-		view = v
-		var moved := (v.position - _built_view.position).abs()
-		if moved.x > TILE or moved.y > TILE or v.size != _built_view.size:
-			_cull_dirty = true
-
-const FLICKER_HZ := 20.0      # the braziers breathe; they do not need 60fps
-
-var _vis_tiles: Array = []
-var _vis_cracks: Array = []
-var _vis_rubble: Array = []
-var _built_view := Rect2(Vector2(-99999, -99999), Vector2.ZERO)
-var _cull_dirty := true
-var _flicker_t := 0.0
+var _stone: Texture2D
+var _wax: Node2D
+var _fire: Node2D
+var _glass: Node2D
+var _tex_wax: Texture2D
+var _tex_fire: Texture2D
+var _tex_glass: Texture2D
+var _tex_gobo: Texture2D
 
 
 func _ready() -> void:
 	z_index = -50             # behind the player, enemies and bullets
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func setup(arena_size: Vector2) -> void:
 	size = arena_size
-	var rng := RandomNumberGenerator.new()
-	rng.seed = SEED
+	_stone = load(LOOK + "chapel.png")
+	_tex_wax = load(LOOK + "candles.png")
+	_tex_fire = load(LOOK + "flame.png")
+	_tex_glass = load(LOOK + "windows.png")
+	_tex_gobo = load(LOOK + "gobo.png")
+	hour = Nights.hour(1.0)
 
-	_build_tiles(rng)
-	_build_cracks(rng)
-	_build_rubble(rng)
-
-	_build_braziers(rng)
-	_cull_dirty = true
+	if rose == null:
+		_glass = _child(_draw_glass)
+		rose = Rose.new()
+		rose.radius = ROSE_RADIUS
+		rose.param("in_floor", 1.0)
+		rose.param("texels", ROSE_RADIUS * 2.0)
+		# Held right down. This is the floor, and the floor does not get to be
+		# brighter than a spell going off on top of it.
+		rose.param("energy", 0.40)
+		rose.param("unlit", 0.95)
+		add_child(rose)
+		_wax = _child(_draw_wax)
+		_fire = _child(_draw_fire)
+	rose.position = size * 0.5
+	_place_candles()
 	queue_redraw()
 
 
-# Lit on a grid rather than at fixed corners, so a bigger arena gets more of
-# them instead of the same six spread thinner.
-func _build_braziers(rng: RandomNumberGenerator) -> void:
-	_braziers = []
-	var cols := maxi(2, int(round(size.x / 420.0)))
-	var rows := maxi(2, int(round(size.y / 300.0)))
-	for cy in rows:
-		for cx in cols:
-			var p := Vector2(
-				(float(cx) + 0.5) / float(cols) * size.x,
-				(float(cy) + 0.5) / float(rows) * size.y)
-			p += Vector2(rng.randf_range(-34.0, 34.0), rng.randf_range(-26.0, 26.0))
-			_braziers.append({
-				"pos": p, "phase": rng.randf() * TAU, "rate": rng.randf_range(4.5, 7.5)})
+func _child(drawer: Callable) -> Node2D:
+	var n := Node2D.new()
+	add_child(n)
+	n.draw.connect(drawer)
+	return n
 
 
-func _build_tiles(rng: RandomNumberGenerator) -> void:
-	_tiles = []
-	var cols := int(ceil(size.x / TILE))
-	var rows := int(ceil(size.y / TILE))
-	for cy in rows:
-		for cx in cols:
-			# Every other row is offset half a tile, like real flagstones.
-			var ox := 0.0 if cy % 2 == 0 else TILE * 0.5
-			var r := Rect2(float(cx) * TILE + ox + 1.0, float(cy) * TILE + 1.0,
-				TILE - 2.0, TILE - 2.0)
-			var roll := rng.randf()
-			var col: Color
-			if roll < 0.055:
-				col = Palette.PIT            # a flagstone that is simply gone
-			elif roll < 0.30:
-				col = Palette.STONE_DARK
-			elif roll > 0.93:
-				col = Palette.STONE_LIT
-			else:
-				col = Palette.STONE
-			# tiny per-tile jitter so no two stones read as identical
-			var j := rng.randf_range(-0.008, 0.008)
-			_tiles.append({"rect": r, "col": Color(col.r + j, col.g + j, col.b + j)})
+# Hand the room its materials. Look owns them, because they all have to point at
+# the same picture of the light.
+func dress(stone: Material, lit: Material, light_tex: Texture2D) -> void:
+	material = stone
+	_wax.material = lit
+	rose.param("light", light_tex)
 
 
-func _build_cracks(rng: RandomNumberGenerator) -> void:
-	_cracks = []
-	var count := int(9.0 * (size.x * size.y) / (960.0 * 540.0))
-	for i in count:
-		var pts := PackedVector2Array()
-		var p := Vector2(rng.randf() * size.x, rng.randf() * size.y)
-		var dir := Vector2.RIGHT.rotated(rng.randf() * TAU)
-		var steps := rng.randi_range(4, 9)
-		for k in steps:
-			pts.append(p)
-			dir = dir.rotated(rng.randf_range(-0.7, 0.7))
-			p += dir * rng.randf_range(14.0, 34.0)
-		pts.append(p)
-		_cracks.append(pts)
+func _place_candles() -> void:
+	_candles.clear()
+	var spots := []
+	for p in CANDLES:
+		spots.append(p * (size / PAINTED))
+	for i in 8:
+		spots.append(size * 0.5 + Vector2.RIGHT.rotated(TAU * (float(i) + 0.5) / 8.0) * RING_RADIUS)
+	for i in spots.size():
+		_candles.append({"pos": spots[i], "kind": (i * 5 + i / 6) % CANDLE_TIPS.size(),
+			"phase": float(i) * 1.73, "burn": 1.0, "want": 1.0, "wait": 0.0})
 
 
-func _build_rubble(rng: RandomNumberGenerator) -> void:
-	_rubble = []
-	var count := int(150.0 * (size.x * size.y) / (960.0 * 540.0))
-	for i in count:
-		var p := Vector2(rng.randf() * size.x, rng.randf() * size.y)
-		var dark := rng.randf() < 0.7
-		_rubble.append({
-			"pos": p,
-			"r": rng.randf_range(0.8, 2.4),
-			"col": Palette.PIT if dark else Palette.STONE_LIT,
-		})
+# --- the candles as a thing that can be frightened --------------------------
+
+# Put every candle in the room out, nearest first, in a ring that travels.
+func snuff(from: Vector2, speed := 900.0) -> void:
+	for c in _candles:
+		c["want"] = 0.0
+		c["wait"] = (c["pos"] as Vector2).distance_to(from) / speed
+
+
+func kindle(from: Vector2, speed := 900.0, to := 1.0) -> void:
+	for c in _candles:
+		c["want"] = to
+		c["wait"] = (c["pos"] as Vector2).distance_to(from) / speed
 
 
 func _process(delta: float) -> void:
 	_t += delta
-	# The only thing down here that animates is brazier light, and it breathes
-	# slowly. Redrawing the whole floor sixty times a second to move it is the
-	# most expensive way to do the least visible work in the game.
-	_flicker_t += delta
-	if _cull_dirty or _flicker_t >= 1.0 / FLICKER_HZ:
-		_flicker_t = 0.0
-		queue_redraw()
+	for c in _candles:
+		if c["wait"] > 0.0:
+			c["wait"] = float(c["wait"]) - delta
+		elif c["burn"] != c["want"]:
+			c["burn"] = move_toward(c["burn"], c["want"], delta * (3.4 if c["want"] < c["burn"] else 1.6))
+	# A flame is a flip-book, and it turns its pages at its own speed. Nothing
+	# else in this node changes between frames, so nothing else is redrawn.
+	var step := int(_t * FLAME_HZ)
+	if step != _flame_step:
+		_flame_step = step
+		_fire.queue_redraw()
 
+
+# A candle does not pulse, it gutters: mostly steady, with quick shallow dips.
+func _flicker(c: Dictionary) -> float:
+	var p: float = c["phase"]
+	return 0.93 + 0.05 * sin(_t * 9.0 + p) + 0.04 * sin(_t * 23.0 + p * 3.1) \
+		- 0.10 * maxf(0.0, sin(_t * 1.3 + p * 5.0) - 0.86) * 7.0
+
+
+# Everything in the room that gives off light.
+func shine(light: LightField) -> void:
+	for c in _candles:
+		var b: float = c["burn"]
+		if b > 0.0:
+			light.lamp(c["pos"] + Vector2(0.0, -8.0), 158.0 * (0.80 + 0.20 * b), GOLD, 1.25 * b * _flicker(c))
+
+	var glow := rose.shine()
+	if glow.a > 0.0:
+		light.lamp(rose.position, ROSE_RADIUS * 1.9, glow, 0.22 + 0.55 * glow.a)
+
+	# Moonlight, thrown down the room by the windows and leaning with the hour.
+	var lean: float = hour["lean"]
+	var col := Color(hour["glass"], 0.5 * float(hour["shaft"]))
+	var k := size / PAINTED
+	for i in GLASS_COUNT:
+		var x := (120.0 + 240.0 * float(i)) * k.x
+		light.beam(Transform2D(Vector2(0.86, 0.0), Vector2(-lean * 0.62, 0.80),
+			Vector2(x + lean * 78.0, 124.0)), _tex_gobo, col)
+	# The tall windows further back, that you never see, throw a second row.
+	for i in 5:
+		var x := (190.0 + 385.0 * float(i)) * k.x
+		light.beam(Transform2D(Vector2(1.30, 0.0), Vector2(-lean * 0.95, 1.28),
+			Vector2(x + lean * 150.0, 800.0 * k.y)), _tex_gobo, Color(col, col.a * 0.62))
+
+
+# --- drawing ----------------------------------------------------------------
 
 func _draw() -> void:
-	var vis := view.grow(80.0) if view.size != Vector2.ZERO else Rect2(Vector2.ZERO, size)
-	if _cull_dirty:
-		_recull(vis)
-
-	draw_rect(Rect2(Vector2.ZERO, size), Palette.MORTAR)
-	for t in _vis_tiles:
-		draw_rect(t["rect"], t["col"])
-	for c in _vis_cracks:
-		draw_polyline(c, Palette.PIT, 1.5)
-	for r in _vis_rubble:
-		draw_circle(r["pos"], r["r"], r["col"])
-
-	_draw_braziers(vis)
-	_draw_walls()
+	var k := size / PAINTED
+	draw_texture_rect(_stone, Rect2(-Vector2(WALL_SIDE, WALL_TOP) * k,
+		(PAINTED + Vector2(WALL_SIDE * 2.0, WALL_TOP + WALL_BOTTOM)) * k), false)
 
 
-# Walking the whole map to decide what is on screen costs the same whether the
-# view moved a pixel or not, so it is done when the view moves rather than when
-# a frame happens -- roughly 1,500 rejections a frame becomes a few a second.
-func _recull(vis: Rect2) -> void:
-	_cull_dirty = false
-	_built_view = view
-	_vis_tiles = []
-	_vis_cracks = []
-	_vis_rubble = []
-	for t in _tiles:
-		if vis.intersects(t["rect"]):
-			_vis_tiles.append(t)
-	for c in _cracks:
-		if c.size() > 0 and vis.has_point(c[0]):
-			_vis_cracks.append(c)
-	for r in _rubble:
-		if vis.has_point(r["pos"]):
-			_vis_rubble.append(r)
+func _draw_glass() -> void:
+	var k := size.x / PAINTED.x
+	var g: Color = hour["glass"]
+	var s: float = hour["shaft"]
+	# Coloured glass keeps its own colours; the night only tints them.
+	var tint := Color.WHITE.lerp(g, 0.45) * (0.34 + 0.40 * s)
+	for i in GLASS_COUNT:
+		var x := (120.0 + 240.0 * float(i)) * k
+		_glass.draw_texture_rect_region(_tex_glass,
+			Rect2(x - GLASS_FRAME.x * 0.5, -20.0 - GLASS_FRAME.y, GLASS_FRAME.x, GLASS_FRAME.y),
+			Rect2(float(i) * GLASS_FRAME.x, 0.0, GLASS_FRAME.x, GLASS_FRAME.y), Color(tint, 1.0))
 
 
-# Pools of red light. Each brazier breathes on its own phase and rate, so the
-# floor never pulses in unison.
-func _draw_braziers(vis: Rect2) -> void:
-	for b in _braziers:
-		if not vis.grow(140.0).has_point(b["pos"]):
+func _draw_wax() -> void:
+	for c in _candles:
+		_wax.draw_texture_rect_region(_tex_wax,
+			Rect2(c["pos"] - Vector2(CANDLE_CELL.x * 0.5, CANDLE_CELL.y - 7.0), CANDLE_CELL),
+			Rect2(Vector2(float(c["kind"]) * CANDLE_CELL.x, 0.0), CANDLE_CELL))
+
+
+func _draw_fire() -> void:
+	var seen := view.grow(40.0)
+	for c in _candles:
+		var b: float = c["burn"]
+		if b <= 0.02 or not seen.has_point(c["pos"]):
 			continue
-		var flick: float = 0.86 + 0.14 * sin(_t * float(b["rate"]) + float(b["phase"])) \
-			+ 0.05 * sin(_t * float(b["rate"]) * 2.7)
-		var reach: float = 120.0 * flick
-		for i in 9:
-			var k := 1.0 - float(i) / 9.0
-			draw_circle(b["pos"], reach * k, Color(Palette.BLOOD, 0.035 * (1.0 - k) + 0.012))
-		draw_circle(b["pos"], 5.0 * flick, Color(Palette.BLOOD_BRIGHT, 0.85))
-		draw_circle(b["pos"], 2.2 * flick, Color(1.0, 0.86, 0.72, 0.9))
+		var tips: Array = CANDLE_TIPS[c["kind"]]
+		for i in tips.size():
+			var f := (_flame_step + int(float(c["phase"]) * 7.0) + i * 3) % FLAME_FRAMES
+			var k := b * (0.80 + 0.08 * float((i * 7) % 4))
+			var at: Vector2 = c["pos"] + tips[i]
+			_fire.draw_texture_rect_region(_tex_fire,
+				Rect2(at - Vector2(FLAME_CELL.x * 0.5, FLAME_CELL.y - 2.0) * k, FLAME_CELL * k),
+				Rect2(Vector2(float(f) * FLAME_CELL.x, 0.0), FLAME_CELL))
 
 
-func _draw_walls() -> void:
-	var w := WALL_THICK
-	draw_rect(Rect2(0, 0, size.x, w), Palette.WALL)
-	draw_rect(Rect2(0, size.y - w, size.x, w), Palette.WALL)
-	draw_rect(Rect2(0, 0, w, size.y), Palette.WALL)
-	draw_rect(Rect2(size.x - w, 0, w, size.y), Palette.WALL)
-
-	# Block joints along the top wall, so the border reads as masonry.
-	for x in range(0, int(size.x), 42):
-		draw_line(Vector2(float(x), 0.0), Vector2(float(x), w), Palette.PIT, 1.0)
-		draw_line(Vector2(float(x) + 21.0, size.y - w), Vector2(float(x) + 21.0, size.y),
-			Palette.PIT, 1.0)
-	draw_line(Vector2(0, w), Vector2(size.x, w), Palette.WALL_CAP, 1.0)
-	draw_line(Vector2(0, size.y - w), Vector2(size.x, size.y - w), Palette.WALL_CAP, 1.0)
+func set_hour(h: Dictionary) -> void:
+	hour = h
+	_glass.queue_redraw()
