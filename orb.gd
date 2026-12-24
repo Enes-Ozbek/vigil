@@ -4,14 +4,21 @@ extends Node2D
 # A soul mote dropped where something died. Drifts on its scatter for a moment,
 # then flies to the player once inside the pickup radius.
 #
-# Green-gold, and it shines: a green halo, a yellow-green body, a hot core, and
-# a four-point sparkle that waxes and wanes. Every mote gets a random phase so
-# a floor covered in them twinkles instead of pulsing in unison -- nothing
-# reads as fake faster than a hundred lights blinking together.
+# A splinter of green glass standing on its point. It used to be a disc with a
+# halo and a cross through it, and forty of those were the brightest thing on
+# the screen; the reward for a kill should not hide the next thing coming to
+# kill you. The glow is real light on the floor now (Look puts it there), and
+# the shine is a glint that climbs the glass and then rests. Every mote gets a
+# random phase, because nothing reads as fake faster than a hundred lights
+# blinking together.
 
 const RADIUS := 3.4
 const DRAG := 3.2          # how fast the initial scatter bleeds off
 const PULL := 900.0        # acceleration once the player has hold of it
+
+const SHEET := "res://assets/look/pickups.png"
+const CELL := Vector2(12.0, 16.0)
+const TOP := 12.0          # the motes start below the row of coins
 
 var value := 1
 var velocity := Vector2.ZERO
@@ -32,6 +39,7 @@ var _redraw_t := 0.0
 
 func _ready() -> void:
 	z_index = -1
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_phase = randf() * TAU
 	_t = randf() * 4.0
 
@@ -55,22 +63,13 @@ func radius() -> float:
 
 
 func _draw() -> void:
-	var R := radius()
-	var beat := sin(_t * 4.6 + _phase)
-	var pulse := 0.80 + 0.20 * beat
-	var caught := 1.35 if pulled else 1.0     # brighter once it is coming to you
-
-	# green halo
-	draw_circle(Vector2.ZERO, (R + 6.0) * pulse, Color(Palette.XP_GLOW, 0.09 * caught))
-	draw_circle(Vector2.ZERO, (R + 3.0) * pulse, Color(Palette.XP_GLOW, 0.20 * caught))
-
-	# yellow-green body, hot core
-	draw_circle(Vector2.ZERO, R, Palette.XP_MID)
-	draw_circle(Vector2.ZERO, R * 0.45, Palette.XP_CORE)
-
-	# the shine
-	var twinkle := 0.5 + 0.5 * sin(_t * 3.1 + _phase * 1.7)
-	var reach := (R + 7.0) * (0.45 + 0.55 * twinkle)
-	var col := Color(Palette.XP_CORE, (0.22 + 0.42 * twinkle) * caught)
-	draw_line(Vector2(-reach, 0.0), Vector2(reach, 0.0), col, 1.0)
-	draw_line(Vector2(0.0, -reach), Vector2(0.0, reach), col, 1.0)
+	# Caught, it streaks: the tail says where it was before the head arrives.
+	if pulled and velocity.length() > 60.0:
+		draw_line(Vector2.ZERO, -velocity * 0.045, Color(Palette.XP_GLOW, 0.55), 2.0)
+	var size := 0 if value <= 1 else (1 if value <= 3 else 2)
+	# Four frames of glint, then a rest three times as long.
+	var glint := mini(int(fmod(_t * 9.0 + _phase * 2.6, 16.0)), 3)
+	var bob := roundf(sin(_t * 2.6 + _phase) * 1.4) - 2.0
+	draw_texture_rect_region(SpriteAnim.texture_for(SHEET),
+		Rect2(Vector2(-CELL.x * 0.5, -CELL.y * 0.5 + bob), CELL),
+		Rect2(Vector2(float(glint) * CELL.x, TOP + float(size) * CELL.y), CELL))

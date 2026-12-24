@@ -266,6 +266,7 @@ func _ready() -> void:
 			_kills_at_vigil = kills
 			_gold_at_vigil = run_gold
 			_hp_at_vigil = player.hp
+			look.set_vigil(wave)
 			_scatter_chests()
 			_summon_boss()
 
@@ -528,9 +529,12 @@ func _tick_playing(delta: float) -> void:
 
 	if player.hp <= 0:
 		if player.try_revive():
+			look.dawn()           # before the field is cleared: it needs to see it
+			look.vfx.rise_again(player.position)
 			_clear_field()        # the dark recoils, briefly
 		else:
 			player.play_death()
+			look.fell()
 			Audio.play("death", 0.0)
 			state = State.DEAD
 			RunSave.clear()        # you do not get to reload out of dying
@@ -557,6 +561,7 @@ func _summon_boss() -> void:
 	world.add_child(e)
 	enemies.append(e)
 	boss = e
+	look.boss_called(e)
 	Audio.play("boss_spawn", 0.0)
 	_notice = String(e.kind.get("name", "SOMETHING")).to_upper()
 	_notice_time = 4.0
@@ -593,6 +598,7 @@ func _spawn_enemy() -> void:
 	e.position = _spawn_point()
 	world.add_child(e)
 	enemies.append(e)
+	look.vfx.foe_arrive(e)
 
 
 # Just outside what you can see, then kept on the map. Spawning at the map edge
@@ -653,6 +659,7 @@ func _move_chests(delta: float) -> void:
 		var was_cursed := c.cursed
 		var where := c.position
 		c.queue_free()
+		look.vfx.chest_open(where, was_cursed)
 		if was_cursed:
 			_open_chest_cards()
 			return                     # the screen is up; the rest can wait
@@ -1009,7 +1016,7 @@ func _move_enemies(delta: float) -> void:
 				_foe_swing(e)
 		if dist < e.radius + Player.RADIUS and e.can_touch():
 			e.note_touched()
-			player.take_damage(e.damage)   # returns false on a dodge; nothing else to undo
+			_hurt_player(e.damage)
 
 
 func _move_bullets(delta: float) -> void:
@@ -1099,6 +1106,7 @@ func _reap_enemies() -> void:
 			look.vfx.foe_fall(e)
 			Audio.play("enemy_die", 0.11)
 			if e.is_boss:
+				look.boss_down(e.position)
 				_drop_cursed_chest(e.position)
 			kills += 1
 			_drop_orbs(e.position, (e.motes + player.mote_bonus) * vigil_mote_mult)
@@ -1156,7 +1164,7 @@ func _drop_orbs(at: Vector2, total: int) -> void:
 func _foe_throw(e: Enemy) -> void:
 	var spec: Dictionary = e.ranged
 	var b := Bullet.new()
-	b.position = e.position + Vector2(0.0, -8.0)
+	b.position = Vfx.throw_point(e)
 	b.velocity = b.position.direction_to(player.position) * float(spec.get("bolt_speed", 200.0))
 	b.damage = e.damage
 	b.size = float(spec.get("bolt_size", 6.0))
@@ -1174,7 +1182,16 @@ func _foe_swing(e: Enemy) -> void:
 	look.vfx.swing_land(e.position, e.swing_reach())
 	if player.position.distance_to(e.position) > e.swing_reach() + Player.RADIUS:
 		return
-	player.take_damage(maxi(1, roundi(float(e.damage) * float(e.melee_attack.get("damage_mult", 1.0)))))
+	_hurt_player(maxi(1, roundi(float(e.damage) * float(e.melee_attack.get("damage_mult", 1.0)))))
+
+
+# Every blow that reaches the player comes through here, so a hit and a dodge
+# each look like themselves whatever dealt them.
+func _hurt_player(amount: int) -> void:
+	if player.take_damage(amount):
+		look.hurt(float(amount) / float(maxi(player.max_hp, 1)))
+	else:
+		look.vfx.player_dodge(player.position)
 
 
 func _move_foe_bullets(delta: float) -> void:
@@ -1188,7 +1205,7 @@ func _move_foe_bullets(delta: float) -> void:
 			spent.append(b)
 			continue
 		if b.position.distance_to(player.position) < Player.RADIUS + b.size:
-			player.take_damage(b.damage)
+			_hurt_player(b.damage)
 			spent.append(b)
 	for b in spent:
 		foe_bullets.erase(b)
@@ -1232,6 +1249,7 @@ func _move_coins(delta: float) -> void:
 			taken.append(c)
 	for c in taken:
 		coins.erase(c)
+		look.vfx.take_coin(c.position)
 		Audio.play("coin_pickup", 0.09)
 		run_gold += c.value
 		Profile.bank(c.value)
@@ -1263,9 +1281,13 @@ func _move_orbs(delta: float) -> void:
 
 	for o in taken:
 		orbs.erase(o)
+		look.vfx.take_mote(o.position)
 		o.queue_free()
 		Audio.play("mote_pickup", 0.12)
-		_pending_levels += player.gain_xp(o.value)
+		var gained := player.gain_xp(o.value)
+		if gained > 0:
+			look.vfx.level_up(player.position)
+		_pending_levels += gained
 
 
 func _collect_all_orbs() -> void:
@@ -1278,6 +1300,7 @@ func _collect_all_orbs() -> void:
 func _end_vigil() -> void:
 	Audio.play("vigil_end", 0.0)
 	_collect_all_orbs()        # nothing left on the floor goes to waste
+	look.dawn()                # before the field is cleared: it needs to see it
 	_clear_field()
 	# What this vigil actually cost, measured against the snapshot taken when it
 	# began. kills and run_gold are cumulative, so the per-vigil figure is a
@@ -1285,7 +1308,7 @@ func _end_vigil() -> void:
 	_tally_kills = kills - _kills_at_vigil
 	_tally_gold = run_gold - _gold_at_vigil
 	_tally_hurt = maxi(0, _hp_at_vigil - player.hp)
-	_tally_t = 0.0
+	_tally_t = -Look.DAWN_TIME # the light goes out across the floor first
 	state = State.TALLY
 
 
@@ -1297,7 +1320,7 @@ func _tick_tally(delta: float) -> void:
 # delay the keypress that was still down from choosing a direction would skip
 # the screen before it drew a single stroke.
 func _skip_tally() -> void:
-	if state == State.TALLY and _tally_t >= TALLY_SKIP_AFTER:
+	if state == State.TALLY and _tally_t + Look.DAWN_TIME >= TALLY_SKIP_AFTER:
 		_advance_intermission()
 
 
@@ -1469,6 +1492,7 @@ func _begin_vigil() -> void:
 	Profile.save_all()      # a crash costs at most one vigil of gold
 	RunSave.save(self)      # ...and at most one vigil of the run itself
 
+	look.set_vigil(wave)
 	_summon_boss()
 	_scatter_chests()
 

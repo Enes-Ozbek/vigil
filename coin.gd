@@ -5,15 +5,19 @@ extends Node2D
 # when a vigil ends -- a coin you did not reach is a coin you did not earn.
 # See META.md section 2.
 #
-# Told apart from motes by three things at once: amber rather than green-gold,
-# a flat rimmed disc rather than a haloed orb, and a spin rather than a pulse.
-# The spin is the strongest of the three -- a disc turning edge-on reads as a
-# coin instantly, even glimpsed in a crowd.
+# Told apart from motes by three things at once: amber rather than green, a disc
+# rather than a splinter, and a spin rather than a glint. The spin is the
+# strongest of the three -- a disc turning edge-on reads as a coin instantly,
+# even glimpsed in a crowd.
 
 const RADIUS := 4.2
 const DRAG := 3.2
 const PULL := 900.0
-const SPIN := 5.0
+const SPIN := 12.0         # frames a second; eight frames to half a turn
+
+const SHEET := "res://assets/look/pickups.png"
+const CELL := Vector2(12.0, 12.0)
+const FRAMES := 8
 
 var value := 1
 var velocity := Vector2.ZERO
@@ -34,6 +38,7 @@ var _redraw_t := 0.0
 
 func _ready() -> void:
 	z_index = -1
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_phase = randf() * TAU
 	_t = randf() * 4.0
 
@@ -52,17 +57,8 @@ func tick(delta: float, view: Rect2 = Rect2()) -> void:
 
 
 func _draw() -> void:
-	# Squash the width to spin it. Never quite to zero, or it vanishes for a
-	# frame and reads as a flicker rather than a turn.
-	var squash := maxf(absf(cos(_t * SPIN + _phase)), 0.10)
-	var glow := 0.10 + 0.05 * sin(_t * 3.0 + _phase)
-	if pulled:
-		glow += 0.08
-
-	draw_circle(Vector2.ZERO, RADIUS + 5.0, Color(Palette.COIN, glow))
-
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(squash, 1.0))
-	draw_circle(Vector2.ZERO, RADIUS + 1.3, Palette.COIN_RIM)
-	draw_circle(Vector2.ZERO, RADIUS, Palette.COIN)
-	draw_circle(Vector2.ZERO, RADIUS * 0.46, Palette.COIN_HI)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if pulled and velocity.length() > 60.0:
+		draw_line(Vector2.ZERO, -velocity * 0.04, Color(Palette.COIN, 0.5), 2.0)
+	var f := int(_t * SPIN + _phase * 4.0) % FRAMES
+	draw_texture_rect_region(SpriteAnim.texture_for(SHEET),
+		Rect2(-CELL * 0.5, CELL), Rect2(Vector2(float(f) * CELL.x, 0.0), CELL))

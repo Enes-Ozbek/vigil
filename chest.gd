@@ -5,7 +5,7 @@ extends Node2D
 #
 # Two kinds, and they are deliberately nothing alike:
 #
-#   COMMON  scattered three to a vigil, drawn rather than sprited, bursts into
+#   COMMON  an alms box with a scrap of lit glass in the front, bursts into
 #           coins. It exists to make the larger arena worth crossing -- the
 #           decision it creates is the point: the chest is over there, the wave
 #           is thickening here, and an unopened one is lost when the vigil ends.
@@ -36,6 +36,12 @@ const ANIM_OPEN := [DIR + "cursed_open.png", 0, 7, 14.0]
 const FRAME := Vector2i(64, 64)
 const PIVOT := Vector2(33.0, 33.0)
 
+# The common one: tools/build_pickups.py. Three pictures side by side -- shut,
+# giving way, open.
+const ALMS := "res://assets/look/alms.png"
+const ALMS_CELL := Vector2(40.0, 34.0)
+const ALMS_PIVOT := Vector2(20.0, 20.0)
+
 enum Phase { SHUT, OPENING, DONE }
 
 var value := 40
@@ -50,6 +56,7 @@ var _anim: SpriteAnim = null
 
 func _ready() -> void:
 	z_index = -1
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_phase_off = randf() * TAU
 	_t = randf() * 3.0
 
@@ -100,15 +107,10 @@ func _draw() -> void:
 	_draw_common()
 
 
-# Blood-lit rather than gold-lit, so it can never be mistaken for the common
-# kind at a glance across a dark floor -- the reward is different, so the light
-# coming off it is a different colour.
+# Neither of these draws a glow. Each is a real light in the room (see
+# Look._light_treasure): blood-red under this one and gold under the other, so
+# they cannot be mistaken for each other from across a dark floor.
 func _draw_cursed() -> void:
-	var pulse := 0.78 + 0.22 * sin(_t * 2.1 + _phase_off)
-	if phase != Phase.DONE:
-		draw_circle(Vector2.ZERO, 46.0 * pulse, Color(Palette.BLOOD_BRIGHT, 0.05))
-		draw_circle(Vector2.ZERO, 27.0 * pulse, Color(Palette.BLOOD_BRIGHT, 0.075))
-	draw_circle(Vector2(0.0, 15.0), 12.0, Color(0.0, 0.0, 0.0, 0.34))
 	if _anim != null:
 		_anim.draw_on(self, Vector2.ZERO, false)
 	else:
@@ -116,34 +118,10 @@ func _draw_cursed() -> void:
 
 
 func _draw_common() -> void:
-	var pulse := 0.78 + 0.22 * sin(_t * 2.3 + _phase_off)
-
-	# Glow, so it can be spotted across a dark floor.
-	draw_circle(Vector2.ZERO, 34.0 * pulse, Color(Palette.COIN, 0.055))
-	draw_circle(Vector2.ZERO, 21.0 * pulse, Color(Palette.COIN, 0.085))
-
-	var w := 26.0
-	var h := 19.0
-	var top := -h * 0.55
-
-	# a shadow, so it sits ON the floor rather than floating above it
-	draw_circle(Vector2(0.0, h * 0.5), w * 0.42, Color(0.0, 0.0, 0.0, 0.30))
-
-	# body and lid
-	draw_rect(Rect2(-w * 0.5, top, w, h), Palette.STONE_LIT)
-	draw_rect(Rect2(-w * 0.5, top, w, h * 0.42), Palette.STONE)
-	draw_rect(Rect2(-w * 0.5, top, w, h), Palette.PIT, false, 1.0)
-
-	# gold banding and the clasp
-	for x in [-w * 0.28, w * 0.28]:
-		draw_rect(Rect2(x - 1.5, top, 3.0, h), Color(Palette.COIN, 0.85))
-	draw_rect(Rect2(-w * 0.5, top + h * 0.42 - 1.0, w, 2.0), Color(Palette.COIN, 0.7))
-	draw_circle(Vector2(0.0, top + h * 0.42), 3.2, Palette.COIN)
-	draw_circle(Vector2(0.0, top + h * 0.42), 1.4, Palette.COIN_HI)
-
-	# a glint that crosses the lid
+	draw_texture_rect_region(SpriteAnim.texture_for(ALMS),
+		Rect2(-ALMS_PIVOT, ALMS_CELL), Rect2(Vector2.ZERO, ALMS_CELL))
+	# A glint that crosses the glass now and then, for the corner of your eye.
 	var g := fmod(_t * 0.5 + _phase_off, 3.0) / 3.0
-	if g < 0.25:
-		var gx := -w * 0.5 + (g / 0.25) * w
-		draw_line(Vector2(gx, top + 1.0), Vector2(gx - 4.0, top + h - 1.0),
-			Color(Palette.COIN_HI, 0.35), 2.0)
+	if g < 0.16:
+		var y := roundf(lerpf(-8.0, 6.0, g / 0.16))
+		draw_line(Vector2(-3.0, y), Vector2(3.0, y - 3.0), Color(1.0, 0.98, 0.90, 0.85), 1.0)

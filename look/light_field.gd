@@ -157,8 +157,20 @@ func _draw_shade() -> void:
 	for c in _casts:
 		var a: SpriteAnim = c[0]
 		_shade.draw_set_transform_matrix(c[1])
-		_shade.draw_texture_rect_region(a.texture, Rect2(-a.pivot, Vector2(a.frame_size)),
-			a.frame_rect(), Color(0.0, 0.0, 0.0, c[2]))
+		# Darkest at the feet and gone by the head, because that end of it is
+		# further from the floor and there are other lights in the room.
+		var p0 := -a.pivot
+		var p1 := p0 + Vector2(a.frame_size)
+		var src := a.frame_rect()
+		var sheet := a.texture.get_size()
+		var u0 := src.position / sheet
+		var u1 := src.end / sheet
+		var near := Color(0.0, 0.0, 0.0, c[2])
+		var far := Color(0.0, 0.0, 0.0, float(c[2]) * 0.12)
+		_shade.draw_polygon(
+			PackedVector2Array([p0, Vector2(p1.x, p0.y), p1, Vector2(p0.x, p1.y)]),
+			PackedColorArray([far, far, near, near]),
+			PackedVector2Array([u0, Vector2(u1.x, u0.y), u1, Vector2(u0.x, u1.y)]), a.texture)
 	for b in _blobs:
 		var half: Vector2 = b[1]
 		_shade.draw_set_transform(b[0], 0.0, half)

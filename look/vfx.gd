@@ -12,8 +12,9 @@ extends Node2D
 #
 #   Whose is it?   Yours have a light heart, theirs have a dark one. The ramp
 #                  decides that, so picking a ramp IS picking a side.
-#   How big a deal is it?   Look in LOUD. Size, light and time all come from
-#                  the same row, so nothing can be small and blinding.
+#   How big a deal is it?   Look in LOUD. The light an event throws on the room
+#                  comes from there and nowhere else, so nothing small can be
+#                  blinding and nothing enormous can be missed.
 #   Where does it hurt?     Anything with an area draws a ring() at exactly the
 #                  radius main.gd uses to decide who was hit.
 #   And then it leaves.     Everything is mostly over in its first third. What
@@ -25,7 +26,8 @@ enum Brush {GLOW, PUFF_A, PUFF_B, WISP, FLAME_A, FLAME_B, FLAME_C, EMBER,
 	NEEDLE, STAR, BURST, SHARD_A, SHARD_B, SHARD_C, PANE, CHIP,
 	CRESCENT, CRESCENT_THIN, CURL, COMET_A, COMET_B, COMET_C, CLAW, FANG,
 	SCORCH, SPLAT_A, SPLAT_B, CRACK, RAYS, PILLAR, TENDRIL, SKULL,
-	LEAF, THORN, BONE, DROP, MOTE, DASH, MOON, FEATHER}
+	LEAF, THORN, BONE, DROP, MOTE, DASH, MOON, FEATHER,
+	RUBBLE = 48}               # the one that is two cells by two
 enum Ramp {EMBER, MOONSTONE, WAIL, BONE, SOUL, GOLD, RUBY, AMETHYST,
 	SMOKE, LEAD, STONE, GRAVE, BLOOD, MOSS, DAWN, PLAIN}
 
@@ -46,19 +48,20 @@ const LAMP := {
 	Ramp.GRAVE: Color(0.62, 0.52, 0.90), Ramp.DAWN: Color(1.00, 0.72, 0.42),
 }
 
-# HOW BIG A DEAL IS IT. The one place an effect's weight is decided.
+# HOW BIG A DEAL IS IT. The one place an effect's weight is decided, quietest
+# first. Something that happens eight times a second is a whisper however much
+# damage it does, or a late vigil is a strobe.
 #
-#   size   radius of the main shape, world units, when nothing in the game says
-#   pieces how many bits are thrown off
-#   life   seconds until the last of it is gone
-#   lamp   how far the flash reaches, and how bright it is
+#   reach   how far its light carries, in world units
+#   bright  how hard it hits the floor; 1.0 is a good candle
+#   life    seconds until the room is dark again
 enum Tier {WHISPER, TAP, HIT, HEAVY, GREAT}
 const LOUD := {
-	Tier.WHISPER: {"size": 5.0, "pieces": 1, "life": 0.22, "reach": 34.0, "bright": 0.35},
-	Tier.TAP: {"size": 10.0, "pieces": 3, "life": 0.26, "reach": 74.0, "bright": 0.70},
-	Tier.HIT: {"size": 17.0, "pieces": 6, "life": 0.38, "reach": 120.0, "bright": 1.10},
-	Tier.HEAVY: {"size": 30.0, "pieces": 11, "life": 0.60, "reach": 210.0, "bright": 1.60},
-	Tier.GREAT: {"size": 64.0, "pieces": 22, "life": 1.10, "reach": 420.0, "bright": 2.20},
+	Tier.WHISPER: {"reach": 44.0, "bright": 0.45, "life": 0.17},    # a mote, a coin
+	Tier.TAP: {"reach": 86.0, "bright": 0.75, "life": 0.20},        # a basic attack
+	Tier.HIT: {"reach": 136.0, "bright": 1.20, "life": 0.28},       # a spell; being hit
+	Tier.HEAVY: {"reach": 240.0, "bright": 1.60, "life": 0.42},     # a finisher, a boss's blow
+	Tier.GREAT: {"reach": 480.0, "bright": 2.20, "life": 0.90},     # it changes the run
 }
 
 # How the things you throw look on the way there. A bolt asks for one of these
@@ -133,7 +136,19 @@ class Flash:
 	var col := Color.WHITE
 
 
+# A body the game has finished with and the eye has not. It stands where it was
+# until the light reaches it, and then it burns away.
+class Ghost:
+	var anim: SpriteAnim
+	var at := Vector2.ZERO
+	var flip := false
+	var t := 0.0
+	var life := 0.42
+
+
 var main: Node2D
+var _ghosts: Array[Ghost] = []
+var _ghost_layer: Node2D
 var _low: Array[Bit] = []      # on the floor, under everybody's feet
 var _high: Array[Bit] = []     # in the air, over everybody's heads
 var _rings: Array[Ring] = []
@@ -148,7 +163,7 @@ var _ink: ShaderMaterial
 var _t := 0.0
 
 
-func setup(owner_main: Node2D, light_tex: Texture2D) -> void:
+func setup(owner_main: Node2D, light_tex: Texture2D, ghost_mat: Material) -> void:
 	main = owner_main
 	_sheet = load("res://assets/look/fx.png")
 	var ramps: Texture2D = load("res://assets/look/ramps.png")
@@ -163,6 +178,8 @@ func setup(owner_main: Node2D, light_tex: Texture2D) -> void:
 	_ring_layer = _layer(-42, _ink, _draw_rings)
 	_floor_layer = _layer(-40, _paint, _draw_low)
 	_air_layer = _layer(8, _paint, _draw_high)
+	_ghost_layer = _layer(-1, ghost_mat, _draw_ghosts)
+	_ghost_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
 func _layer(z: int, mat: Material, drawer: Callable) -> Node2D:
@@ -180,6 +197,12 @@ func clear() -> void:
 	_high.clear()
 	_rings.clear()
 	_flashes.clear()
+	_ghosts.clear()
+
+
+# How much is being painted right now, for the tools that ask.
+func busy() -> int:
+	return _low.size() + _high.size() + _rings.size()
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +215,7 @@ func clear() -> void:
 # everything inside it was burned, nothing outside it was.
 func cinder_land(at: Vector2, radius: float, crit := false) -> void:
 	var r := maxf(radius, 14.0)
-	flash(at, r * 5.2, Ramp.EMBER, 1.7 if crit else 1.35, 0.30)
+	flash(at, Tier.HEAVY if crit else Tier.HIT, Ramp.EMBER, r / 28.0)
 	glow(at, r * 1.25, Ramp.EMBER, 0.12, 0.95)
 	var star := bit(Brush.BURST, Ramp.EMBER, at, 0.17, r * 0.95, r * 1.30)
 	star.rot = randf() * TAU
@@ -216,7 +239,7 @@ func cinder_land(at: Vector2, radius: float, crit := false) -> void:
 
 
 func skull_land(at: Vector2, dir: Vector2, crit := false) -> void:
-	flash(at, 118.0, Ramp.GRAVE, 1.0, 0.26)
+	flash(at, Tier.HEAVY if crit else Tier.HIT, Ramp.GRAVE)
 	# Its own face, let out all at once.
 	var face := bit(Brush.SKULL, Ramp.GRAVE, at + Vector2(0.0, -6.0), 0.40, 11.0, 25.0 if crit else 21.0)
 	face.vel = Vector2(0.0, -26.0)
@@ -249,8 +272,7 @@ func cut(at: Vector2, left: bool, reach: float, half_h: float, heavy: bool) -> v
 	c.wipe = 0.24
 	c.stay = 0.42
 	c.hot_end = 0.70
-	flash(mid, reach * (2.0 if heavy else 1.25), Ramp.MOONSTONE, 1.5 if heavy else 0.75,
-		0.30 if heavy else 0.16)
+	flash(mid, Tier.HEAVY if heavy else Tier.TAP, Ramp.MOONSTONE, reach / (125.0 if heavy else 78.0))
 	if not heavy:
 		return
 	# The heavy one is the moon coming down, so there is a moon, and it breaks.
@@ -271,14 +293,14 @@ func cut(at: Vector2, left: bool, reach: float, half_h: float, heavy: bool) -> v
 		g.drag = 3.4
 		g.rot = randf() * TAU
 		g.spin = randf_range(-9.0, 9.0)
-	mark(Brush.CRACK, Ramp.LEAD, at + Vector2(s * reach * 0.72, 0.0), half_h * 0.6, 2.4, 0.5)
+	mark(Brush.CRACK, Ramp.LEAD, at + Vector2(s * reach * 0.72, 0.0), half_h * 0.8, 2.4, 0.75)
 
 
 # --- the Poacher ------------------------------------------------------------
 
 func arrow_land(at: Vector2, dir: Vector2, spite: bool, crit := false) -> void:
 	var ramp := Ramp.EMBER if spite else Ramp.WAIL
-	flash(at, 96.0 if spite else 66.0, ramp, 0.95 if spite else 0.55, 0.20)
+	flash(at, Tier.HIT if spite or crit else Tier.TAP, ramp)
 	var hit := bit(Brush.STAR, ramp, at, 0.15, 17.0 if spite or crit else 12.0, 5.0)
 	hit.rot = dir.angle() + 0.78
 	for i in (6 if spite else 3):
@@ -299,16 +321,16 @@ func arrow_land(at: Vector2, dir: Vector2, spite: bool, crit := false) -> void:
 func let_fly(style: String, at: Vector2, dir: Vector2) -> void:
 	match style:
 		"cinder":
-			flash(at, 104.0, Ramp.EMBER, 0.9, 0.16)
+			flash(at, Tier.TAP, Ramp.EMBER, 1.2)
 			for i in 3:
 				var f := bit(FLAMES[i], Ramp.EMBER, at, 0.20, 8.0, 3.0)
 				f.rot = dir.angle() + PI * 0.5 + randf_range(-0.5, 0.5)
 				f.vel = dir.rotated(randf_range(-0.5, 0.5)) * 46.0
 		"skull":
-			flash(at, 70.0, Ramp.GRAVE, 0.6, 0.18)
+			flash(at, Tier.TAP, Ramp.GRAVE)
 			smoke(at, 2, 6.0, 0.36, Ramp.GRAVE)
 		"sever":
-			flash(at, 90.0, Ramp.MOONSTONE, 0.8, 0.16)
+			flash(at, Tier.TAP, Ramp.MOONSTONE)
 			var m := bit(Brush.CRESCENT_THIN, Ramp.MOONSTONE, at + dir * 8.0, 0.18, 15.0, 19.0)
 			m.rot = dir.angle()
 			m.wipe = 0.3
@@ -344,7 +366,7 @@ func slashed(at: Vector2, dir: Vector2, crit := false) -> void:
 	if crit:
 		var s := bit(Brush.STAR, Ramp.MOONSTONE, at, 0.18, 20.0, 6.0)
 		s.rot = a + 0.78
-		flash(at, 90.0, Ramp.MOONSTONE, 0.9, 0.18)
+		flash(at, Tier.TAP, Ramp.MOONSTONE)
 	splinters(at, dir, Ramp.MOONSTONE, 2, 90.0, 3.0)
 
 
@@ -380,7 +402,7 @@ func foe_fall(e: Enemy) -> void:
 		return
 	var r := e.radius
 	var ramp := _flesh(e)
-	flash(at, 40.0 + r * 4.0, ramp, 0.75, 0.26)
+	flash(at, Tier.TAP, ramp, 0.6 + r / 26.0)
 	var pop := bit(Brush.BURST, ramp, at, 0.16, r * 0.9, r * 1.7)
 	pop.rot = randf() * TAU
 	pop.stay = 0.2
@@ -390,11 +412,12 @@ func foe_fall(e: Enemy) -> void:
 	mark(Brush.SPLAT_A if randf() < 0.5 else Brush.SPLAT_B, Ramp.LEAD, e.position, r * 1.25, 4.0, 0.66)
 
 
-# Its hands fill up while it winds up. Everything flows INWARD, which is the one
-# motion nothing of yours ever makes, so it reads as a threat before the colour
-# has even been noticed.
-func foe_gather(e: Enemy, delta: float) -> void:
-	var at := e.position + Vector2(0.0, -30.0)
+# It fills its hands while it winds up. Everything flows INWARD, which is the
+# one motion nothing of yours ever makes, so it reads as a threat before the
+# colour has even been noticed. `soon` goes 0 to 1, and at 1 it lets go.
+func foe_gather(e: Enemy, soon: float, delta: float, light: LightField) -> void:
+	var at := throw_point(e)
+	light.lamp(at, 50.0 + 60.0 * soon, LAMP[Ramp.RUBY], 0.25 + 0.75 * soon)
 	if not _near(at) or randf() > delta * 46.0:
 		return
 	var d := Vector2.RIGHT.rotated(randf() * TAU)
@@ -405,8 +428,14 @@ func foe_gather(e: Enemy, delta: float) -> void:
 	p.hot_end = 1.0
 
 
+# Where a throw leaves from. main._foe_throw uses it too, so the thing that has
+# been swelling in its hand is the thing that comes out of it.
+static func throw_point(e: Enemy) -> Vector2:
+	return e.position + Vector2(0.0, -8.0)
+
+
 func foe_throw(at: Vector2, dir: Vector2) -> void:
-	flash(at, 86.0, Ramp.RUBY, 0.9, 0.20)
+	flash(at, Tier.TAP, Ramp.RUBY)
 	var b := bit(Brush.BURST, Ramp.RUBY, at, 0.18, 9.0, 16.0)
 	b.rot = dir.angle()
 
@@ -427,10 +456,9 @@ func swing_warning(at: Vector2, reach: float, soon: float) -> void:
 
 
 func swing_land(at: Vector2, reach: float) -> void:
-	flash(at, reach * 3.2, Ramp.RUBY, 1.7, 0.30)
-	var r := ring(at, reach * 0.55, reach, Ramp.RUBY, 0.42, 16.0)
-	r.rush = 0.22
-	mark(Brush.CRACK, Ramp.LEAD, at, reach * 0.72, 4.5, 0.85)
+	flash(at, Tier.HEAVY, Ramp.RUBY)
+	ring(at, reach * 0.55, reach, Ramp.RUBY, 0.42, 16.0).rush = 0.22
+	broken_floor(at, reach * 0.95, 4.5)
 	for i in 12:
 		var d := Vector2.RIGHT.rotated(TAU * (float(i) + randf()) / 12.0)
 		var c := bit(Brush.CHIP, Ramp.STONE, at + d * reach * randf_range(0.3, 0.8),
@@ -447,8 +475,18 @@ func swing_land(at: Vector2, reach: float) -> void:
 		p.thick = 0.7
 
 
+# Stone that has given way: the cracks stay, and for a moment they are lit from
+# underneath by whatever did it.
+func broken_floor(at: Vector2, wide: float, life: float) -> void:
+	var c := mark(Brush.RUBBLE, Ramp.LEAD, at, wide, life, 0.95)
+	var hot := mark(Brush.RUBBLE, Ramp.RUBY, at, wide, 0.55, 1.0)
+	hot.rot = c.rot
+	hot.stay = 0.1
+
+
 # --- the boss ---------------------------------------------------------------
 
+# Its name is still being read out when the floor starts to open.
 func boss_arrive(at: Vector2) -> void:
 	var s := ring(at, 78.0, 78.0, Ramp.RUBY, 2.2, 1.4)
 	s.kind = 0.5
@@ -458,40 +496,68 @@ func boss_arrive(at: Vector2) -> void:
 		var t := bit(Brush.TENDRIL, Ramp.LEAD, at + d * 34.0 + Vector2(0.0, -14.0), 1.5, 26.0, 20.0)
 		t.wipe = 0.5
 		t.flip = 1.0 if i % 2 == 0 else -1.0
-	flash(at, 300.0, Ramp.RUBY, 1.4, 1.5)
+	flash(at, Tier.GREAT, Ramp.RUBY)
 
 
+# The first moment you can both see each other.
 func boss_stands(at: Vector2) -> void:
-	var r := ring(at, 20.0, 150.0, Ramp.RUBY, 0.6, 26.0)
-	r.rush = 0.5
-	flash(at, 340.0, Ramp.RUBY, 2.0, 0.45)
-	mark(Brush.CRACK, Ramp.LEAD, at, 60.0, 9.0, 0.9)
-	smoke(at, 9, 20.0, 1.0, Ramp.LEAD)
+	flash(at, Tier.GREAT, Ramp.RUBY)
+	ring(at, 20.0, 150.0, Ramp.RUBY, 0.6, 26.0).rush = 0.5
+	broken_floor(at, 84.0, 9.0)
+	for i in 14:
+		var d := Vector2.RIGHT.rotated(TAU * float(i) / 14.0)
+		var p := bit(PUFFS.pick_random(), Ramp.STONE, at + d * 30.0, randf_range(0.6, 1.0), 9.0, 17.0)
+		p.vel = d * randf_range(70.0, 120.0)
+		p.drag = 3.2
+		p.hot = 0.7
+		p.thick = 0.7
 	splinters(at, Vector2.ZERO, Ramp.RUBY, 14, 260.0, 6.0)
 
 
+# Two beats. First everything it had is dragged back INTO it, in its own
+# colour; then it goes, and what comes out is yours.
+const LAST_BREATH := 0.30
+
 func boss_fall(e: Enemy) -> void:
 	var at := chest_of(e)
-	flash(at, 520.0, Ramp.GOLD, 2.2, 0.9)
-	glow(at, 90.0, Ramp.GOLD, 0.30, 1.0)
-	for k in 3:
-		var r := ring(e.position, 12.0, 110.0 + 70.0 * float(k), Ramp.GOLD if k != 1 else Ramp.RUBY,
-			0.7 + 0.16 * float(k), 20.0 - 5.0 * float(k))
-		r.rush = 0.6
-	var b := bit(Brush.BURST, Ramp.GOLD, at, 0.30, 44.0, 84.0)
+	flash(at, Tier.HEAVY, Ramp.RUBY)
+	ring(e.position, 150.0, 14.0, Ramp.RUBY, LAST_BREATH, 22.0).rush = 1.0
+	for i in 26:
+		var d := Vector2.RIGHT.rotated(TAU * (float(i) + randf()) / 26.0)
+		var p := bit(Brush.EMBER if i % 3 else Brush.NEEDLE, Ramp.RUBY, at + d * randf_range(70.0, 130.0),
+			LAST_BREATH, 5.0, 2.0)
+		p.vel = -d * 330.0
+		p.rot = d.angle()
+		p.stay = 0.9
+		p.long = 2.2
+
+	# Smoke first, so the light goes off in front of it rather than behind.
+	for p in smoke(at, 9, 15.0, 0.95, Ramp.LEAD):
+		p.vel *= 3.4
+		p.thick = 0.7
+		later(p, LAST_BREATH)
+	later(flash(at, Tier.GREAT, Ramp.GOLD), LAST_BREATH)
+	later(glow(at, 82.0, Ramp.GOLD, 0.30, 0.9), LAST_BREATH)
+	for r in rays(at, 128.0, Ramp.GOLD, 0.9):
+		later(r, LAST_BREATH)
+	var b := bit(Brush.BURST, Ramp.GOLD, at, 0.26, 40.0, 78.0)
 	b.rot = randf() * TAU
-	rays(at, 120.0, Ramp.GOLD, 0.9)
-	splinters(at, Vector2.ZERO, Ramp.BONE, 20, 260.0, 7.0)
-	splinters(at, Vector2.ZERO, Ramp.RUBY, 14, 320.0, 6.0)
-	smoke(at, 10, 24.0, 1.2, Ramp.LEAD)
-	sparks(at, Vector2(0.0, -60.0), Ramp.GOLD, 26, 240.0, 1.3)
-	mark(Brush.CRACK, Ramp.LEAD, e.position, 90.0, 12.0, 0.9)
+	b.stay = 0.2
+	later(b, LAST_BREATH)
+	for k in 2:
+		var r := ring(e.position, 12.0, 130.0 + 100.0 * float(k), Ramp.GOLD, 0.75 + 0.2 * float(k), 18.0 - 6.0 * float(k))
+		r.rush = 0.6
+		later(r, LAST_BREATH)
+	for p in splinters(at, Vector2.ZERO, Ramp.BONE, 18, 260.0, 7.0) + splinters(at, Vector2.ZERO, Ramp.RUBY, 14, 320.0, 6.0) \
+			+ sparks(at, Vector2(0.0, -60.0), Ramp.GOLD, 26, 240.0, 1.3):
+		later(p, LAST_BREATH)
+	broken_floor(e.position, 112.0, 14.0)
 
 
 # --- being hit --------------------------------------------------------------
 
 func player_hurt(at: Vector2) -> void:
-	flash(at, 120.0, Ramp.RUBY, 1.2, 0.24)
+	flash(at, Tier.HIT, Ramp.RUBY)
 	var c := bit(Brush.CLAW, Ramp.RUBY, at + Vector2(0.0, -16.0), 0.26, 19.0, 23.0)
 	c.rot = randf_range(-0.9, -0.3)
 	c.flip = 1.0 if randf() < 0.5 else -1.0
@@ -509,7 +575,7 @@ func player_dodge(at: Vector2) -> void:
 
 # The light you carry goes out. There is one last spark, and it goes up.
 func player_fall(at: Vector2) -> void:
-	flash(at, 260.0, Ramp.RUBY, 1.8, 0.5)
+	flash(at, Tier.HEAVY, Ramp.RUBY)
 	var r := ring(at, 6.0, 90.0, Ramp.RUBY, 0.7, 14.0)
 	r.rush = 0.5
 	splinters(at + Vector2(0.0, -16.0), Vector2.ZERO, Ramp.EMBER, 12, 170.0, 4.0)
@@ -521,7 +587,7 @@ func player_fall(at: Vector2) -> void:
 
 
 func rise_again(at: Vector2) -> void:
-	flash(at, 460.0, Ramp.GOLD, 2.2, 0.8)
+	flash(at, Tier.GREAT, Ramp.GOLD)
 	pillar(at, 34.0, Ramp.GOLD, 0.9)
 	for k in 2:
 		ring(at, 10.0, 170.0 + 110.0 * float(k), Ramp.GOLD, 0.7 + 0.2 * float(k), 18.0).rush = 0.6
@@ -533,25 +599,27 @@ func rise_again(at: Vector2) -> void:
 func take_mote(at: Vector2) -> void:
 	var s := bit(Brush.STAR, Ramp.SOUL, at, 0.20, 7.0, 2.0)
 	s.vel = Vector2(0.0, -20.0)
-	flash(at, 40.0, Ramp.SOUL, 0.4, 0.16)
+	flash(at, Tier.WHISPER, Ramp.SOUL)
 
 
 func take_coin(at: Vector2) -> void:
 	var s := bit(Brush.STAR, Ramp.GOLD, at, 0.24, 9.0, 2.0)
 	s.spin = 5.0
 	s.vel = Vector2(0.0, -26.0)
-	flash(at, 46.0, Ramp.GOLD, 0.5, 0.18)
+	flash(at, Tier.WHISPER, Ramp.GOLD)
 
 
 func chest_open(at: Vector2, cursed: bool) -> void:
 	var ramp := Ramp.AMETHYST if cursed else Ramp.GOLD
-	flash(at, 280.0, ramp, 1.9, 0.6)
+	flash(at, Tier.HEAVY, ramp, 1.2)
 	glow(at, 40.0, Ramp.GOLD, 0.25, 1.0)
 	rays(at + Vector2(0.0, -6.0), 78.0, Ramp.GOLD, 0.8)
 	var r := ring(at, 8.0, 62.0, ramp, 0.55, 12.0)
 	r.rush = 0.5
 	var s := bit(Brush.STAR, Ramp.GOLD, at + Vector2(0.0, -6.0), 0.35, 34.0, 10.0)
 	s.spin = 1.5
+	s.hot = 1.7
+	s.hot_end = 1.0
 	sparks(at, Vector2(0.0, -120.0), Ramp.GOLD, 16, 110.0, 0.9)
 	if cursed:
 		smoke(at, 7, 14.0, 0.9, Ramp.LEAD)
@@ -559,7 +627,7 @@ func chest_open(at: Vector2, cursed: bool) -> void:
 
 
 func level_up(at: Vector2) -> void:
-	flash(at, 300.0, Ramp.SOUL, 1.6, 0.7)
+	flash(at, Tier.HEAVY, Ramp.SOUL, 1.2)
 	pillar(at, 26.0, Ramp.SOUL, 0.85)
 	var s := ring(at, 46.0, 46.0, Ramp.SOUL, 1.1, 1.0)
 	s.kind = 0.5
@@ -575,33 +643,48 @@ func level_up(at: Vector2) -> void:
 
 # --- the shape of a night ---------------------------------------------------
 
-# The vigil is held. Light goes out from you across the whole floor.
-func dawn_wave(at: Vector2) -> void:
+# The vigil is held. Light goes out from you across the whole floor, and what it
+# crosses does not get to stay.
+const WAVE_SPEED := 1150.0
+
+func dawn_wave(at: Vector2, standing: Array[Enemy]) -> void:
+	for e in standing:
+		if not e.is_dying:
+			burn_away(e, e.position.distance_to(at) / WAVE_SPEED)
 	for k in 3:
 		var r := ring(at, 20.0, 1150.0, Ramp.GOLD if k != 1 else Ramp.DAWN, 1.25 + 0.14 * float(k),
 			130.0 - 40.0 * float(k))
 		r.rush = 0.95
 		r.thick = 0.85 - 0.22 * float(k)
-	flash(at, 900.0, Ramp.GOLD, 2.0, 1.1)
+	flash(at, Tier.GREAT, Ramp.GOLD, 2.0)
 	sparks(at, Vector2(0.0, -50.0), Ramp.GOLD, 22, 330.0, 1.2)
 
 
-# Anything the wave reaches is burned out of the room rather than deleted.
-func burn_away(e: Enemy) -> void:
+# The game takes its enemies off the field in one frame. This leaves the
+# picture of each standing until its turn comes.
+func burn_away(e: Enemy, wait: float) -> void:
 	var at := chest_of(e)
-	if not _near(at):
+	if e._anim == null or not _near(at):
 		return
+	var g := Ghost.new()
+	g.anim = e._anim
+	g.at = e.position
+	g.flip = e._face_left
+	later(g, wait)
+	_ghosts.append(g)
 	var r := e.radius
 	for i in 3 + int(r * 0.12):
 		var f := bit(FLAMES.pick_random(), Ramp.GOLD, at + Vector2(randf_range(-r, r), randf_range(-r, r) * 0.7),
 			randf_range(0.30, 0.6), r * 0.75, r * 0.2)
 		f.vel = Vector2(randf_range(-14.0, 14.0), randf_range(-70.0, -30.0))
+		later(f, wait + 0.04 * float(i))
 	for i in 5:
 		var a := bit(Brush.CHIP, Ramp.LEAD, at, randf_range(0.6, 1.1), randf_range(1.6, 3.0), 0.8)
 		a.vel = Vector2(randf_range(-50.0, 50.0), randf_range(-90.0, -20.0))
 		a.drag = 1.8
 		a.spin = randf_range(-8.0, 8.0)
-	flash(at, 60.0 + r * 3.0, Ramp.GOLD, 0.8, 0.35)
+		later(a, wait + 0.1)
+	later(flash(at, Tier.TAP, Ramp.GOLD, 0.7 + r / 24.0), wait)
 
 
 # ---------------------------------------------------------------------------
@@ -653,14 +736,17 @@ func ring(at: Vector2, from: float, to: float, ramp: int, life: float, width: fl
 	return r
 
 
-func flash(at: Vector2, reach: float, ramp: int, bright: float, life: float) -> void:
+# The room lighting up. `wide` is for events that come in sizes.
+func flash(at: Vector2, tier: Tier, ramp: int, wide := 1.0) -> Flash:
+	var loud: Dictionary = LOUD[tier]
 	var f := Flash.new()
 	f.at = at
-	f.reach = reach
+	f.reach = float(loud["reach"]) * wide
 	f.col = LAMP.get(ramp, Color.WHITE)
-	f.bright = bright
-	f.life = life
+	f.bright = loud["bright"]
+	f.life = loud["life"]
 	_flashes.append(f)
+	return f
 
 
 # The white-hot middle of something, for as long as you can blink.
@@ -672,7 +758,8 @@ func glow(at: Vector2, big: float, ramp: int, life: float, thick := 1.0) -> Bit:
 	return g
 
 
-func sparks(at: Vector2, push: Vector2, ramp: int, n: int, speed: float, life: float) -> void:
+func sparks(at: Vector2, push: Vector2, ramp: int, n: int, speed: float, life: float) -> Array:
+	var made := []
 	for i in n:
 		var s := bit(Brush.EMBER, ramp, at, life * randf_range(0.6, 1.15), randf_range(1.6, 3.0), 0.6)
 		s.vel = push + Vector2.RIGHT.rotated(randf() * TAU) * speed * randf_range(0.35, 1.0)
@@ -680,10 +767,13 @@ func sparks(at: Vector2, push: Vector2, ramp: int, n: int, speed: float, life: f
 		s.fall = -46.0
 		s.stay = 0.7
 		s.hot_end = 0.45
+		made.append(s)
+	return made
 
 
 # Broken glass. It flies the way the blow went, if the blow went anywhere.
-func splinters(at: Vector2, dir: Vector2, ramp: int, n: int, speed: float, big: float) -> void:
+func splinters(at: Vector2, dir: Vector2, ramp: int, n: int, speed: float, big: float) -> Array:
+	var made := []
 	for i in n:
 		var s := bit(SHARDS.pick_random(), ramp, at, randf_range(0.30, 0.55), big * randf_range(0.7, 1.25), big * 0.35)
 		var a := randf() * TAU if dir == Vector2.ZERO else dir.angle() + randf_range(-0.9, 0.9)
@@ -693,9 +783,12 @@ func splinters(at: Vector2, dir: Vector2, ramp: int, n: int, speed: float, big: 
 		s.rot = randf() * TAU
 		s.spin = randf_range(-13.0, 13.0)
 		s.stay = 0.6
+		made.append(s)
+	return made
 
 
-func smoke(at: Vector2, n: int, big: float, life: float, ramp := Ramp.SMOKE) -> void:
+func smoke(at: Vector2, n: int, big: float, life: float, ramp := Ramp.SMOKE) -> Array:
+	var made := []
 	for i in n:
 		var d := Vector2.RIGHT.rotated(randf() * TAU)
 		var p := bit(PUFFS.pick_random(), ramp, at + d * big * 0.6, life * randf_range(0.75, 1.2),
@@ -708,9 +801,12 @@ func smoke(at: Vector2, n: int, big: float, life: float, ramp := Ramp.SMOKE) -> 
 		p.hot = 0.95
 		p.hot_end = 0.55
 		p.stay = 0.12
+		made.append(p)
+	return made
 
 
-func rays(at: Vector2, big: float, ramp: int, life: float) -> void:
+func rays(at: Vector2, big: float, ramp: int, life: float) -> Array:
+	var made := []
 	for i in 2:
 		var r := bit(Brush.RAYS, ramp, at, life, big * 0.55, big)
 		r.adds = true
@@ -718,6 +814,14 @@ func rays(at: Vector2, big: float, ramp: int, life: float) -> void:
 		r.rot = randf() * TAU
 		r.thick = 0.75
 		r.stay = 0.2
+		made.append(r)
+	return made
+
+
+# Nothing big happens all at once. Anything made here can be told to hold its
+# breath first, which is how an effect gets a wind-up without a timer.
+func later(thing: Object, wait: float) -> void:
+	thing.set("t", -wait)
 
 
 func pillar(at: Vector2, wide: float, ramp: int, life: float) -> void:
@@ -746,10 +850,9 @@ func tick(delta: float) -> void:
 	var i := _rings.size() - 1
 	while i >= 0:
 		var r := _rings[i]
-		if r.life > 0.0:
-			r.t += delta
-			if r.t >= r.life:
-				_rings.remove_at(i)
+		r.t += delta
+		if r.t >= r.life:              # a warning has no life at all: it is
+			_rings.remove_at(i)        # asked for again every frame it is true
 		i -= 1
 	i = _flashes.size() - 1
 	while i >= 0:
@@ -757,6 +860,13 @@ func tick(delta: float) -> void:
 		if _flashes[i].t >= _flashes[i].life:
 			_flashes.remove_at(i)
 		i -= 1
+	i = _ghosts.size() - 1
+	while i >= 0:
+		_ghosts[i].t += delta
+		if _ghosts[i].t >= _ghosts[i].life:
+			_ghosts.remove_at(i)
+		i -= 1
+	_ghost_layer.queue_redraw()
 	_floor_layer.queue_redraw()
 	_ring_layer.queue_redraw()
 	_air_layer.queue_redraw()
@@ -771,11 +881,12 @@ func _age(list: Array[Bit], delta: float) -> void:
 		b.t += delta
 		if b.t >= b.life:
 			continue
-		if b.drag > 0.0:
-			b.vel *= maxf(0.0, 1.0 - b.drag * delta)
-		b.vel.y += b.fall * delta
-		b.at += b.vel * delta
-		b.rot = b.vel.angle() if b.follow else b.rot + b.spin * delta
+		if b.t >= 0.0:
+			if b.drag > 0.0:
+				b.vel *= maxf(0.0, 1.0 - b.drag * delta)
+			b.vel.y += b.fall * delta
+			b.at += b.vel * delta
+			b.rot = b.vel.angle() if b.follow else b.rot + b.spin * delta
 		list[kept] = b
 		kept += 1
 	list.resize(kept)
@@ -784,6 +895,8 @@ func _age(list: Array[Bit], delta: float) -> void:
 # Every flash, handed to the room.
 func shine(light: LightField) -> void:
 	for f in _flashes:
+		if f.t < 0.0:
+			continue
 		var k := 1.0 - f.t / f.life
 		light.lamp(f.at, f.reach * (0.75 + 0.25 * k), f.col, f.bright * k * k)
 
@@ -797,10 +910,30 @@ func _draw_low() -> void:
 func _draw_high() -> void:
 	_draw_bits(_air_layer, _high)
 	_draw_shots()
+	_draw_held()
+
+
+# creature.gdshader takes a body apart as its alpha falls.
+func _draw_ghosts() -> void:
+	for g in _ghosts:
+		g.anim.draw_on(_ghost_layer, g.at, g.flip,
+			Color(1.0, 1.0, 1.0, 1.0 - clampf(g.t / g.life, 0.0, 1.0)))
+
+
+# What a mage is holding: the bolt itself, growing to the size it will be.
+func _draw_held() -> void:
+	for e: Enemy in main.enemies:
+		if e.windup <= 0.0 or e.is_dying or not e.is_ranged():
+			continue
+		var soon: float = 1.0 - e.windup / maxf(float(e.ranged.get("windup", 0.45)), 0.05)
+		var half: float = float(e.ranged.get("bolt_size", 6.0)) * 1.15 * (0.35 + 0.65 * soon) * 2.0
+		_stroke(_air_layer, Brush.BURST, Ramp.RUBY, throw_point(e), _t * 5.0, Vector2(half, half), 0.75 + 0.25 * soon, 0.0, 1.0)
 
 
 func _draw_bits(ci: Node2D, list: Array[Bit]) -> void:
 	for b in list:
+		if b.t < 0.0:
+			continue
 		var k := b.t / b.life
 		# Fast at first, then settling. Nothing in the real world moves linearly
 		# and nothing here does either.
@@ -817,16 +950,18 @@ func _draw_bits(ci: Node2D, list: Array[Bit]) -> void:
 
 func _stroke(ci: Node2D, brush: int, ramp: int, at: Vector2, rot: float, half: Vector2,
 		hot: float, gone: float, thick: float, adds := false) -> void:
-	ci.draw_set_transform(at, rot, half / (CELL * 0.5))
-	ci.draw_texture_rect_region(_sheet, Rect2(-CELL * 0.5, -CELL * 0.5, CELL, CELL),
-		Rect2(float(brush % ACROSS) * CELL, float(brush / ACROSS) * CELL, CELL, CELL),
+	var cell := CELL * 2.0 if brush == Brush.RUBBLE else CELL
+	ci.draw_set_transform(at, rot, half / (cell * 0.5))
+	ci.draw_texture_rect_region(_sheet, Rect2(-cell * 0.5, -cell * 0.5, cell, cell),
+		Rect2(float(brush % ACROSS) * CELL, float(brush / ACROSS) * CELL, cell, cell),
 		Color(float(ramp) + (0.5 if adds else 0.0), hot, gone, thick))
 
 
 func _draw_rings() -> void:
 	var tex := Rose.white()
-	var kept: Array[Ring] = []
 	for r in _rings:
+		if r.t < 0.0:
+			continue
 		var k := r.t if r.life <= 0.0 else r.t / r.life
 		var size := r.to
 		var gone := k
@@ -840,9 +975,6 @@ func _draw_rings() -> void:
 			thick *= 1.0 - smoothstep(0.62, 1.0, k)
 		_ring_layer.draw_texture_rect(tex, Rect2(r.at - Vector2(size, size), Vector2(size, size) * 2.0),
 			false, Color(float(r.ramp) + r.kind, r.width / maxf(size, 1.0), gone, thick))
-		if r.life > 0.0:
-			kept.append(r)
-	_rings = kept
 
 
 # --- things in flight -------------------------------------------------------

@@ -49,6 +49,21 @@ const HOURS := [
 		"haze": Color(0.120, 0.070, 0.050)},
 ]
 
+# Weather, laid over the hour. Some vigils are not like the others, and the room
+# knows before you do.
+#
+#   blood   something with a name is in here with you
+#   horde   there are so many of them that the air is thick with it
+#   alone   there are very few of them, and you can see every one
+const MOODS := {
+	"blood": {"moon": Color(0.96, 0.30, 0.44), "dim": 0.52, "glass": Color(1.00, 0.16, 0.20),
+		"shaft": 0.85, "haze": Color(0.150, 0.012, 0.030), "fog": 0.25},
+	"horde": {"moon": Color(0.70, 0.66, 0.74), "dim": 0.50, "glass": Color(0.72, 0.66, 0.80),
+		"shaft": 0.30, "haze": Color(0.095, 0.085, 0.115), "fog": 1.00},
+	"alone": {"moon": Color(0.62, 0.80, 1.00), "dim": 0.40, "glass": Color(0.78, 0.94, 1.00),
+		"shaft": 1.35, "haze": Color(0.008, 0.014, 0.036), "fog": 0.10},
+}
+
 # One pane of the rose for every vigil held, coldest first. By the end of a run
 # the middle of the floor has gone from the bottom of a well to a sunrise.
 const PANES: Array[Color] = [
@@ -75,9 +90,20 @@ static func hour(vigil: float) -> Dictionary:
 				"shaft": lerpf(a["shaft"], b["shaft"], t),
 				"lean": lerpf(a["lean"], b["lean"], t),
 				"haze": (a["haze"] as Color).lerp(b["haze"], t),
+				"fog": 0.0,
 			}
 		a = b
-	return a.duplicate()
+	var last := a.duplicate()
+	last["fog"] = 0.0
+	return last
+
+
+# An hour with a mood over it. `k` is how much of the mood has arrived.
+static func under(h: Dictionary, mood: String, k: float) -> Dictionary:
+	var m: Dictionary = MOODS[mood]
+	for key in m:
+		h[key] = (h[key] as Color).lerp(m[key], k) if h[key] is Color else lerpf(h[key], m[key], k)
+	return h
 
 
 static func pane(vigil: int) -> Color:

@@ -19,7 +19,8 @@ render_mode unshaded;
 
 uniform sampler2D light : filter_linear, repeat_disable;
 uniform float rim = 1.0;                  // how strongly edges catch light
-uniform float white_glow = 0.0;           // 1 if this sheet's whites are light, not paint
+uniform float white_glow = 0.0;           // 1 if this sheet's whites are light, not paint...
+uniform vec3 white_is = vec3(1.0);        // ...and then whose light it is
 uniform vec3 moon = vec3(0.35, 0.42, 0.75);
 uniform vec3 burn_edge : source_color = vec3(1.0, 0.35, 0.25);   // the rim of a dissolve
 
@@ -73,7 +74,9 @@ void fragment() {
 	float lo = min(min(s.r, s.g), s.b);
 	float sat = (hi - lo) / max(hi, 0.001);
 	float ember = smoothstep(0.52, 0.78, sat * hi);
-	ember = max(ember, white_glow * smoothstep(0.80, 0.94, lo));
+	float pale = white_glow * smoothstep(0.80, 0.94, lo);
+	ember = max(ember, pale);
+	vec3 own = mix(s.rgb, white_is, pale);
 
 	vec3 body = s.rgb * max(l, vec3(0.30, 0.30, 0.36));
 	// The same light seen from just outside the edge is what falls on the edge.
@@ -85,7 +88,7 @@ void fragment() {
 	// A pale thing is already lit; it is the black ones that need the edge.
 	glow *= rim * (1.0 - 0.75 * smoothstep(0.35, 0.85, hi));
 
-	vec3 col = mix(body + glow, s.rgb * 1.12, ember);
+	vec3 col = mix(body + glow, own * 1.12, ember);
 
 	vec3 mul = min(tint.rgb, vec3(1.0));
 	float flash = clamp(max(max(tint.r, tint.g), tint.b) - 1.0, 0.0, 1.0);

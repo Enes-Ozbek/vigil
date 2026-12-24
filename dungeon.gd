@@ -75,6 +75,7 @@ var _stone: Texture2D
 var _wax: Node2D
 var _fire: Node2D
 var _glass: Node2D
+var _rays: Node2D
 var _tex_wax: Texture2D
 var _tex_fire: Texture2D
 var _tex_glass: Texture2D
@@ -108,6 +109,13 @@ func setup(arena_size: Vector2) -> void:
 		add_child(rose)
 		_wax = _child(_draw_wax)
 		_fire = _child(_draw_fire)
+		# Light standing in the air. Over everybody's heads, so walking under a
+		# window is something you can see yourself do.
+		_rays = _child(_draw_rays)
+		_rays.z_index = 57
+		var add := CanvasItemMaterial.new()
+		add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		_rays.material = add
 	rose.position = size * 0.5
 	_place_candles()
 	queue_redraw()
@@ -224,6 +232,28 @@ func _draw_glass() -> void:
 			Rect2(float(i) * GLASS_FRAME.x, 0.0, GLASS_FRAME.x, GLASS_FRAME.y), Color(tint, 1.0))
 
 
+# The bright end is at the glass and it is gone before it reaches the floor, so
+# it says where the patch down there came from without lying on top of it.
+func _draw_rays() -> void:
+	var k := size.x / PAINTED.x
+	var lean: float = hour["lean"]
+	var g: Color = hour["glass"]
+	var seen := view.grow(160.0)
+	for i in GLASS_COUNT:
+		var x := (120.0 + 240.0 * float(i)) * k
+		if not seen.has_point(Vector2(x, 60.0)):
+			continue
+		var sway := 0.88 + 0.12 * sin(_t * 0.5 + float(i) * 1.9)
+		for layer in 3:
+			var w := 25.0 - 7.0 * float(layer)
+			var top := Color(g, 0.050 * float(hour["shaft"]) * sway)
+			var gone := Color(g, 0.0)
+			_rays.draw_polygon(PackedVector2Array([
+				Vector2(x - w, -34.0), Vector2(x + w, -34.0),
+				Vector2(x + lean * 96.0 + w * 1.25, 196.0), Vector2(x + lean * 96.0 - w * 1.25, 196.0)]),
+				PackedColorArray([top, top, gone, gone]))
+
+
 func _draw_wax() -> void:
 	for c in _candles:
 		_wax.draw_texture_rect_region(_tex_wax,
@@ -250,3 +280,4 @@ func _draw_fire() -> void:
 func set_hour(h: Dictionary) -> void:
 	hour = h
 	_glass.queue_redraw()
+	_rays.queue_redraw()

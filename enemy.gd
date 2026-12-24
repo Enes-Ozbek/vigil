@@ -65,7 +65,7 @@ static var _body_rects := {}
 func _ready() -> void:
 	z_index = -1
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	Look.dress(self)
+	Look.dress(self, String(kind.get("id", "")))
 
 
 # All per-vigil difficulty scaling lives here. This is the first knob to play

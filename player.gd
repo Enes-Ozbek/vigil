@@ -98,6 +98,7 @@ func _ready() -> void:
 
 func apply_character(c: Dictionary) -> void:
 	character = c
+	Look.dress(self, String(c.get("id", "")))
 	max_hp = int(c.get("max_hp", 100))
 	hp = max_hp
 	speed_base = float(c.get("speed", 220.0))
@@ -474,12 +475,6 @@ func _input_dir() -> Vector2:
 # --- drawing ----------------------------------------------------------------
 
 func _draw() -> void:
-	# A dodge has to be legible or it just looks like the hit missed by luck.
-	if _dodge_flash > 0.0:
-		var k := _dodge_flash / 0.22
-		draw_arc(Vector2.ZERO, RADIUS + 10.0 * (1.2 - k), 0.0, TAU, 28,
-			Color(Palette.BONE, 0.55 * k), 2.0)
-
 	if _anim != null:
 		var tint := Color.WHITE
 		if _hurt_flash > 0.0:

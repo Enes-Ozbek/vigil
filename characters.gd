@@ -16,7 +16,9 @@ class_name Characters
 # empty and the character falls back to a drawn silhouette, still fully
 # playable. Adding art later is one entry here and nothing else.
 
-const NECRO := "res://assets/necromancer.png"
+# His flame relit from red to ember, because red is what hurts you: see
+# tools/build_necromancer.py. The untouched original is assets/necromancer.png.
+const NECRO := "res://assets/look/necromancer_ember.png"
 # Starting move speed came down 15% across the board. It was fast enough that
 # the opening vigils played themselves -- you could outrun everything without
 # deciding anything. The move-speed pacts and the Poacher's Light Feet are now

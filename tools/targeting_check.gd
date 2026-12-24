@@ -181,7 +181,7 @@ func _check_splash() -> void:
 	for i in main.enemies.size():
 		if main.enemies[i].hp < full[i]:
 			hurt += 1
-	print("    %d of 4 enemies damaged by one flame (%d bursts drawn)" % [hurt, main._bursts.size()])
+	print("    %d of 4 enemies damaged by one flame (%d strokes painted)" % [hurt, main.look.vfx.busy()])
 	if hurt < 2:
 		_fail("the blast caught only %d -- splash is not landing" % hurt)
 	if main.enemies[3].hp < full[3]:

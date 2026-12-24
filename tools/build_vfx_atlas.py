@@ -305,19 +305,36 @@ def splat(seed):
 
 out["splat_a"], out["splat_b"] = splat(21), splat(28)
 
+# Stone gives way in straight runs that kink and fork, and each fork is thinner.
 im = Image.new("L", (N, N), 0)
 dr = ImageDraw.Draw(im)
 r = np.random.default_rng(77)
-for i in range(8):
-    a = i / 8 * 2 * np.pi + r.uniform(-0.2, 0.2)
-    p = np.array([0.0, 0.0])
-    for k in range(6):
-        a += r.normal(0, 0.34)
-        q = p + np.array([np.cos(a), np.sin(a)]) * r.uniform(0.10, 0.20)
-        dr.line([tuple((p + 1) / 2 * N), tuple((q + 1) / 2 * N)], fill=255, width=max(2, int((6 - k) * 3.2)))
-        p = q
+
+
+def split(p, a, wide, left):
+    while left > 0 and wide > 0.7:
+        l = r.uniform(0.10, 0.24)
+        q = p + np.array([np.cos(a), np.sin(a)]) * l
+        dr.line([tuple((p + 1) / 2 * N), tuple((q + 1) / 2 * N)], fill=255, width=max(2, int(wide * S * 0.62)))
+        if r.random() < 0.42:
+            split(q, a + r.choice([-1, 1]) * r.uniform(0.5, 1.0), wide * 0.55, left * 0.45)
+        p, a, wide, left = q, a + r.choice([-1, 1]) * r.uniform(0.12, 0.55), wide * 0.80, left - l
+
+
+for i in range(7):
+    split(np.zeros(2), i / 7 * 2 * np.pi + r.uniform(-0.25, 0.25), 3.4, r.uniform(0.62, 0.95))
 m = np.asarray(im, np.float32) / 255
-brush("crack", 1.0 - 0.8 * R, np.clip(1.05 - R, 0, 1), m)
+brush("crack", 0.42 - 0.34 * R, np.clip(1.05 - R, 0, 1), m)
+
+# The same thing for a boss, who breaks a piece of floor as wide as a room. It
+# has a 2x2 block of cells to itself so that it stays a drawing of cracks and
+# does not turn into a blurred picture of one.
+im = Image.new("L", (N, N), 0)
+dr = ImageDraw.Draw(im)
+r = np.random.default_rng(31)
+for i in range(9):
+    split(np.zeros(2), i / 9 * 2 * np.pi + r.uniform(-0.2, 0.2), 2.3, r.uniform(0.70, 0.99))
+rubble = np.asarray(im, np.float32) / 255
 
 # --- light with a shape ---------------------------------------------------------
 
@@ -372,6 +389,10 @@ for i, name in enumerate(BRUSHES):
     y, x = i // 8 * CELL, i % 8 * CELL
     px = np.dstack([h, k, np.zeros_like(h), small_a])
     sheet[y:y + CELL, x:x + CELL] = (np.clip(px, 0, 1) * 255 + 0.5).astype(np.uint8)
+half = rubble.reshape(CELL * 2, S // 2, CELL * 2, S // 2).mean((1, 3))
+fade = R.reshape(CELL * 2, S // 2, CELL * 2, S // 2).mean((1, 3))
+block = np.dstack([0.42 - 0.34 * fade, np.clip(1.05 - fade, 0, 1), np.zeros_like(fade), np.clip(half * 1.5, 0, 1)])
+sheet[CELL * 6:, :CELL * 2] = (np.clip(block, 0, 1) * 255 + 0.5).astype(np.uint8)
 Image.fromarray(sheet).save(os.path.join(OUT, "fx.png"), optimize=True)
 
 # --- the materials ----------------------------------------------------------------
