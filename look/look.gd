@@ -9,12 +9,16 @@ extends Node2D
 #
 # WHAT IS DRAWN OVER WHAT, back to front:
 #
-#   world (-20)   the chapel, marks on its floor, everything alive, the air
-#   veil  (-8)    the dark at the edges, and the red of being hit
-#   main  (0)     words
+#   world   (-20)   the chapel, marks on its floor, everything alive, the air
+#   veil    (-8)    the dark at the edges, and the red of being hit
+#   hud     (-6)    what you need to know while you are fighting
+#   curtain (-4)    every other screen's dark, and the window in it
+#   main    (0)     words, and cards
 
 const WORLD_Z := -20
 const VEIL_Z := -8
+const HUD_Z := -6
+const CURTAIN_Z := -4
 
 # How long the light takes to cross the floor when a vigil is held. main.gd
 # starts the tally this far behind, so nothing is written over it.
@@ -35,6 +39,9 @@ var main: Node2D
 
 var stone_mat: ShaderMaterial
 var creature_mat: ShaderMaterial
+var hud: Hud
+var curtain: Curtain
+var _windows: Array[Lancet] = []
 var _special_mats := {}
 var _veil: Node2D
 var _veil_mat: ShaderMaterial
@@ -95,6 +102,20 @@ func setup(owner_main: Node2D) -> void:
 	_veil.draw.connect(func() -> void:
 		_veil.draw_texture_rect(Rose.white(), Rect2(Vector2.ZERO, main.screen), false))
 	add_child(_veil)
+
+	hud = Hud.new()
+	hud.z_index = HUD_Z
+	add_child(hud)
+	hud.setup(main)
+	curtain = Curtain.new()
+	curtain.z_index = CURTAIN_Z
+	add_child(curtain)
+	curtain.setup(main)
+	for c in Characters.ALL:
+		var w := Lancet.new(String(c["id"]))
+		w.z_index = CURTAIN_Z + 1
+		add_child(w)
+		_windows.append(w)
 
 	main.world.z_index = WORLD_Z
 	main.dungeon.dress(stone_mat, creature_mat, tex)
@@ -193,6 +214,11 @@ func _process(delta: float) -> void:
 		_carry_a_light(player)
 	light.commit()
 	_draw_the_veil(player, delta, pixels)
+	for i in _windows.size():
+		_windows[i].visible = main.state == main.State.CHARACTER
+		if _windows[i].visible:
+			_windows[i].box = main._card_rect(i)
+			_windows[i].chosen = main._hover == i
 
 
 # The hour does not wait for the end of a vigil: it goes by while you fight.

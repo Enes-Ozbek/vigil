@@ -78,6 +78,17 @@ const SHOTS := {
 	"hex": {"ramp": Ramp.RUBY, "bare": true, "tier": Tier.TAP},
 }
 
+# The mark each attack goes by when it is not in the air: brush, material, tilt.
+const SIGNS := {
+	"cinder": [Brush.FLAME_A, Ramp.EMBER, 0.0],
+	"skull": [Brush.SKULL, Ramp.GRAVE, 0.0],
+	"cut": [Brush.CRESCENT_THIN, Ramp.MOONSTONE, -0.55],
+	"moonfall": [Brush.MOON, Ramp.MOONSTONE, -0.45],
+	"sever": [Brush.DASH, Ramp.MOONSTONE, -0.78],
+	"arrow": [Brush.THORN, Ramp.WAIL, -0.78],
+	"spite": [Brush.COMET_A, Ramp.EMBER, -0.78],
+}
+
 # What each creature is made of when it comes apart.
 const FLESH := {
 	"bat": Ramp.AMETHYST, "nightborne": Ramp.AMETHYST,
@@ -190,6 +201,22 @@ func _layer(z: int, mat: Material, drawer: Callable) -> Node2D:
 	add_child(n)
 	n.draw.connect(drawer)
 	return n
+
+
+static func sign_of(bolt: Dictionary) -> Array:
+	return SIGNS.get(String(bolt.get("fx", "")), [Brush.STAR, Ramp.PLAIN, 0.0])
+
+
+# The same brushes for somebody who is not in the world -- the HUD. Nothing is
+# lighting them there, so the light they see is a plain even grey.
+static func brush_material() -> ShaderMaterial:
+	var even := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	even.fill(Color(0.46, 0.46, 0.46))
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://look/paint.gdshader")
+	m.set_shader_parameter("ramps", load("res://assets/look/ramps.png"))
+	m.set_shader_parameter("light", ImageTexture.create_from_image(even))
+	return m
 
 
 func clear() -> void:
@@ -950,9 +977,14 @@ func _draw_bits(ci: Node2D, list: Array[Bit]) -> void:
 
 func _stroke(ci: Node2D, brush: int, ramp: int, at: Vector2, rot: float, half: Vector2,
 		hot: float, gone: float, thick: float, adds := false) -> void:
+	stroke(ci, _sheet, brush, ramp, at, rot, half, hot, gone, thick, adds)
+
+
+static func stroke(ci: Node2D, sheet: Texture2D, brush: int, ramp: int, at: Vector2, rot: float,
+		half: Vector2, hot: float, gone: float, thick: float, adds := false) -> void:
 	var cell := CELL * 2.0 if brush == Brush.RUBBLE else CELL
 	ci.draw_set_transform(at, rot, half / (cell * 0.5))
-	ci.draw_texture_rect_region(_sheet, Rect2(-cell * 0.5, -cell * 0.5, cell, cell),
+	ci.draw_texture_rect_region(sheet, Rect2(-cell * 0.5, -cell * 0.5, cell, cell),
 		Rect2(float(brush % ACROSS) * CELL, float(brush / ACROSS) * CELL, cell, cell),
 		Color(float(ramp) + (0.5 if adds else 0.0), hot, gone, thick))
 

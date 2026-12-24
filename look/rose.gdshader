@@ -18,6 +18,7 @@ uniform float unlit = 0.12;             // how much an unlit pane still shows
 uniform float opacity = 1.0;
 
 uniform float eye = 1.0;                // 1 draws the eye, 0 leaves a dark disc
+uniform float hub_at = 0.222;           // how big the middle is
 uniform float eye_open = 1.0;
 uniform vec2 eye_look = vec2(0.0);
 uniform vec3 iris : source_color = vec3(0.55, 0.25, 0.85);
@@ -143,9 +144,9 @@ void fragment() {
 	col = mix(lead, col, in_glass);
 
 	// --- the middle
-	float hub = r - 0.222;
+	float hub = r - hub_at;
 	if (hub < 0.0) {
-		vec2 e = p / 0.222;
+		vec2 e = p / hub_at;
 		float d_eye = -1.0;
 		float open = clamp(eye_open, 0.0, 1.0) * eye;
 		float h = 0.60 * (1.0 - e.x * e.x);

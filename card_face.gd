@@ -251,9 +251,10 @@ static func draw_card(ci: CanvasItem, font: Font, r: Rect2, card: Dictionary,
 	# name, underscored by hand rather than sat in a filled band
 	var nm := String(card.get("name", "?"))
 	var ny := f.position.y + 38.0
-	_centred(ci, font, f.get_center().x + 1.0, ny + 1.0, nm, 26, Color(INK_SOFT, 0.45))
-	_centred(ci, font, f.get_center().x, ny, nm, 26, INK)
-	var nw := minf(font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x * 0.62,
+	var title := Lettering.title()
+	_centred(ci, title, f.get_center().x + 1.0, ny + 1.0, nm, 34, Color(INK_SOFT, 0.45))
+	_centred(ci, title, f.get_center().x, ny, nm, 34, INK)
+	var nw := minf(title.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x * 0.62,
 		f.size.x * 0.42)
 	_stroke(ci, Vector2(f.get_center().x - nw, ny + 12.0),
 		Vector2(f.get_center().x + nw, ny + 12.0), INK_THIN, 1.4, 2, 1.2)
@@ -282,10 +283,10 @@ static func draw_card(ci: CanvasItem, font: Font, r: Rect2, card: Dictionary,
 		_drop(ci, Vector2(r.get_center().x - float(tier - 1) * 17.0 + float(i) * 34.0, sy), rare)
 
 	# what it does
-	var lines := _wrap(font, String(card.get("boon", "")), 19, r.size.x - 74.0)
+	var lines := _wrap(font, String(card.get("boon", "")), 24, r.size.x - 70.0)
 	for i in mini(lines.size(), 3):
-		_centred(ci, font, r.get_center().x + _wob(0.8), r.end.y - 84.0 + float(i) * 24.0,
-			lines[i], 19, INK)
+		_centred(ci, font, r.get_center().x + _wob(0.8), r.end.y - 92.0 + float(i) * 26.0,
+			lines[i], 24, INK)
 
 	if hot:
 		_gilding(ci, r, GILT.lerp(tier_ink(tier), 0.45))

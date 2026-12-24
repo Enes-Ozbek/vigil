@@ -119,6 +119,8 @@ const CHEST_CARDS := 3
 const CARD_W := 320.0
 const CARD_H := 456.0
 const CARD_GAP := 68.0
+const WINDOW := Vector2(380.0, 716.0)     # the people on the opening screen
+const WINDOW_GAP := 76.0
 # How long the ink is allowed to boil after a hand is dealt, before the screen
 # goes still and stops asking for frames.
 const CARD_SETTLE := 1.1
@@ -131,11 +133,6 @@ const TARGET_SCATTER := "random3"      # random among the SCATTER_POOL nearest
 const TARGET_FARTHEST := "farthest"    # for bolts that pierce a whole lane
 const SCATTER_POOL := 3
 const CHEST_MIN_DISTANCE := 260.0
-
-# The minimap, top right. Its height comes from the arena's aspect rather than
-# being written down, so changing MAP_SCREENS cannot leave it the wrong shape.
-const MINIMAP_W := 180.0
-const MINIMAP_PAD := 32.0
 
 # How hard Luck leans on gold. See META.md section 2.
 const LUCK_GOLD := 0.14
@@ -209,6 +206,13 @@ var _run_started := false
 var _choice_t := 0.0
 var _notice := ""
 var _notice_time := 0.0
+var _notice_age := 0.0
+var _notice_col := YOURS
+
+# Who a thing said across the middle of the screen is about. The same two
+# lights as everything else: gold is good news, ruby is not.
+const YOURS := Color(1.00, 0.82, 0.44)
+const THEIRS := Color(1.00, 0.40, 0.40)
 var _hover := -1
 # Where the mouse was last frame. The highlight is shared between mouse and
 # keyboard, and re-reading the mouse every frame would wipe an arrow-key
@@ -225,7 +229,7 @@ var _font: Font
 func _ready() -> void:
 	Settings.load_all()
 	Profile.load_all()
-	_font = ThemeDB.fallback_font
+	_font = Lettering.body()
 	_resize()
 	get_viewport().size_changed.connect(_resize)
 
@@ -269,6 +273,14 @@ func _ready() -> void:
 			look.set_vigil(wave)
 			_scatter_chests()
 			_summon_boss()
+
+
+# Something worth telling the player without stopping them to do it.
+func _say(msg: String, secs: float, whose: Color) -> void:
+	_notice = msg
+	_notice_time = secs
+	_notice_age = 0.0
+	_notice_col = whose
 
 
 # How long vigil v lasts.
@@ -402,12 +414,10 @@ func _key_to_choice(k: InputEventKey) -> bool:
 			return true
 	# Both axes move the selection, because the screens do not agree on one.
 	#
-	# Pact cards and the character list are stacked VERTICALLY, so up/down and
-	# W/S are what a hand reaches for -- that was the bug: only left/right was
-	# bound, on a screen where left and right mean nothing. The cursed chest
-	# lays its three cards out SIDE BY SIDE, where left/right is the natural
-	# axis instead. Accepting all four everywhere means the key you reach for is
-	# always the right one, whichever screen you are on.
+	# Everything is laid out SIDE BY SIDE now, where left/right is the natural
+	# axis, but pacts and people both used to be stacked vertically and up/down
+	# is still what some hands reach for. Accepting all four everywhere means
+	# the key you reach for is always the right one, whichever screen you are on.
 	match k.keycode:
 		KEY_UP, KEY_W, KEY_LEFT, KEY_A:
 			_move_hover(-1)
@@ -442,13 +452,15 @@ func _move_hover(step: int) -> void:
 func _card_rect(i: int) -> Rect2:
 	var cx := screen.x * 0.5
 	if state == State.CHARACTER:
-		return Rect2(cx - 590.0, 296.0 + float(i) * 224.0, 1180.0, 200.0)
+		# Three windows, somebody standing in each.
+		return Rect2(cx - WINDOW.x * 1.5 - WINDOW_GAP + float(i) * (WINDOW.x + WINDOW_GAP), 206.0,
+			WINDOW.x, WINDOW.y)
 	# Everything you are offered is dealt as a hand, upright and side by side --
 	# pacts and chest cards alike. Pacts used to be a stack of wide bars, which
 	# read as a settings list rather than as something being handed to you.
 	var n := maxi(offers.size(), 1)
 	var span := float(n) * CARD_W + float(n - 1) * CARD_GAP
-	return Rect2(cx - span * 0.5 + float(i) * (CARD_W + CARD_GAP), 300.0,
+	return Rect2(cx - span * 0.5 + float(i) * (CARD_W + CARD_GAP), 392.0,
 		CARD_W, CARD_H)
 
 
@@ -542,6 +554,7 @@ func _tick_playing(delta: float) -> void:
 			return
 
 	_notice_time = maxf(0.0, _notice_time - delta)
+	_notice_age += delta
 
 	wave_time_left -= delta
 	if wave_time_left <= 0.0:
@@ -563,8 +576,7 @@ func _summon_boss() -> void:
 	boss = e
 	look.boss_called(e)
 	Audio.play("boss_spawn", 0.0)
-	_notice = String(e.kind.get("name", "SOMETHING")).to_upper()
-	_notice_time = 4.0
+	_say(String(e.kind.get("name", "Something")), 4.0, THEIRS)
 
 
 # Make room for one more, by removing the OLDEST living non-boss.
@@ -665,8 +677,7 @@ func _move_chests(delta: float) -> void:
 			return                     # the screen is up; the rest can wait
 		Audio.play("chest_open")
 		_burst_coins(where, c.value)
-		_notice = "%d GOLD" % c.value
-		_notice_time = 1.8
+		_say("%d gold" % c.value, 1.8, YOURS)
 
 
 # The chest's worth, thrown outward as real coins -- so opening one still ends
@@ -1134,8 +1145,7 @@ func _drop_cursed_chest(at: Vector2) -> void:
 		clampf(at.y, 40.0, arena.size.y - 40.0))
 	world.add_child(c)
 	chests.append(c)
-	_notice = "IT LEFT SOMETHING"
-	_notice_time = 2.4
+	_say("It Left Something", 2.4, THEIRS)
 
 
 # Tougher archetypes leave more behind, so clearing an Abomination is worth the
@@ -1466,14 +1476,13 @@ func _set_vigil_kind() -> void:
 		vigil_kind = VigilKind.HORDE
 		vigil_spawn_mult = 3.0
 		vigil_hp_mult = 0.40
-		_notice = "THE HORDE"
+		_say("The Horde", 3.0, THEIRS)
 	else:
 		vigil_kind = VigilKind.ELITE
 		vigil_spawn_mult = 0.35
 		vigil_hp_mult = 2.60
 		vigil_mote_mult = 2
-		_notice = "THEY COME ALONE"
-	_notice_time = 3.0
+		_say("They Come Alone", 3.0, THEIRS)
 
 
 func _begin_vigil() -> void:
@@ -1499,8 +1508,7 @@ func _begin_vigil() -> void:
 	# Surviving a vigil frees another of your projectiles.
 	var freed := player.unlock_next_bolt()
 	if freed != "":
-		_notice = "%s ANSWERS YOU" % freed.to_upper()
-		_notice_time = 3.5
+		_say("%s Answers You" % freed, 3.5, YOURS)
 
 	state = State.PLAYING
 
@@ -1550,8 +1558,7 @@ func _take_card(card: Dictionary) -> void:
 			player.crit_mult += 0.40
 		_:
 			push_error("chest card '%s' has no effect" % id)
-	_notice = String(card.get("name", "")).to_upper()
-	_notice_time = 2.0
+	_say(String(card.get("name", "")), 2.0, THEIRS)
 
 
 func _apply_boon(id: String) -> void:
@@ -1658,6 +1665,9 @@ func _tick_embers(delta: float) -> void:
 
 # --- character portraits ---------------------------------------------------
 
+# Big enough that a whole pixel of them is a whole number of yours, near enough.
+const PORTRAIT := 5.4
+
 func _build_portraits() -> void:
 	_portraits.clear()
 	for c in Characters.ALL:
@@ -1666,7 +1676,7 @@ func _build_portraits() -> void:
 			var a := SpriteAnim.new()
 			a.frame_size = c.get("frame", Vector2i(64, 64))
 			a.pivot = c.get("pivot", Vector2(32.0, 32.0))
-			a.scale = float(c.get("scale", 1.0)) * 2.4
+			a.scale = float(c.get("scale", 1.0)) * PORTRAIT
 			a.play("idle", anims["idle"])
 			_portraits.append(a)
 		else:
@@ -1679,36 +1689,30 @@ func _tick_portraits(delta: float) -> void:
 			a.advance(delta)
 
 
-# --- HUD -------------------------------------------------------------------
+# --- words -----------------------------------------------------------------
+#
+# Only words, and the cards. What is happening in the fight is look/hud.gd, and
+# the dark and the window behind every other screen are look/curtain.gd.
 
 func _draw() -> void:
 	if player == null:
 		return
-
-	if state == State.CHARACTER:
-		_draw_character_screen()
-		return
-
-	_draw_chest_markers()
-	_draw_vignette()
-	_draw_status()
 	match state:
+		State.CHARACTER:
+			_draw_character_screen()
 		State.PLAYING:
-			_draw_vigil_clock()
-			if _notice_time > 0.0:
-				var a := clampf(_notice_time / 1.2, 0.0, 1.0)
-				_text_center(screen.x * 0.5, 176.0, _notice, 42, Color(Palette.BLOOD_BRIGHT, a))
+			_draw_notice()
 		State.SHOP:
 			if _pact_reason == PactReason.CHEST:
-				_draw_choice_screen("THE CURSED CHEST",
+				_draw_choice_screen("The Cursed Chest",
 					"it was carrying this. take one, and leave the rest.")
 			elif _pact_reason == PactReason.LEVEL:
 				var sub := "level %d. it has been watching you kill. take one." % player.level
 				if _pending_levels > 1:
 					sub = "level %d, and %d more to answer for." % [player.level, _pending_levels - 1]
-				_draw_choice_screen("THE DARK TAKES NOTICE", sub)
+				_draw_choice_screen("The Dark Takes Notice", sub)
 			else:
-				_draw_choice_screen("THE VIGIL HOLDS",
+				_draw_choice_screen("The Vigil Holds",
 					"something in the dark offers you power. take one.")
 		State.TALLY:
 			_draw_tally()
@@ -1716,415 +1720,188 @@ func _draw() -> void:
 			_draw_death()
 
 
+# Said once, in the biggest letters there are, and then gone. It lands a little
+# too large and settles, and it lies on a band of dark that fades out sideways
+# so there is no box for the eye to catch on.
+func _draw_notice() -> void:
+	if _notice_time <= 0.0:
+		return
+	var a := clampf(_notice_time / 0.8, 0.0, 1.0) * smoothstep(0.0, 0.14, _notice_age)
+	var size := 66 + int(26.0 * pow(1.0 - clampf(_notice_age / 0.30, 0.0, 1.0), 2.0))
+	var cx := screen.x * 0.5
+	var y := 296.0
+	var wide := maxf(_width_of(Lettering.title(), _notice, 66) * 0.85, 220.0)
+	for side: float in [-1.0, 1.0]:
+		draw_polygon(PackedVector2Array([Vector2(cx, y - 66.0), Vector2(cx + wide * side, y - 40.0),
+			Vector2(cx + wide * side, y + 6.0), Vector2(cx, y + 30.0)]),
+			PackedColorArray([Color(0.01, 0.01, 0.025, 0.62 * a), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0.01, 0.01, 0.025, 0.62 * a)]))
+	Lettering.centred(self, Lettering.title(), cx, y, _notice, size, Color(_notice_col, a), 10)
+
+
 # The vigil you just held, written down.
 #
-# Everything arrives in sequence rather than together: the ground darkens, the
-# frame is drawn edge by edge, the number lands, the rule is struck under it,
-# then the tally counts itself out. A screen where everything appears at once is
-# a screen with no rhythm, and rhythm is most of what makes a beat feel earned.
+# Everything arrives in sequence rather than together: the light crosses the
+# floor, the window comes up out of the dark, its new pane fills, and only then
+# is any of it counted. A screen where everything appears at once is a screen
+# with no rhythm, and rhythm is most of what makes a beat feel earned.
+#
+# look/curtain.gd fills the pane on the same clock, so TALLY_PANE is both the
+# moment it is full and the moment the word lands.
+const TALLY_PANE := 1.05
+
 func _draw_tally() -> void:
 	var t := _tally_t
+	if t <= 0.0:
+		return
 	var cx := screen.x * 0.5
-	var cy := screen.y * 0.45
 
-	draw_rect(Rect2(0, 0, screen.x, screen.y),
-		Color(0.0, 0.0, 0.0, 0.78 * clampf(t / 0.22, 0.0, 1.0)))
+	var a := smoothstep(0.08, 0.45, t)
+	Lettering.centred(self, Lettering.title(), cx, 116.0 - 14.0 * (1.0 - a),
+		Lettering.vigil_name(wave), 92, Color(Palette.BONE, a))
 
-	var boil := CardFace.boil_frame(t)
-	var panel := Rect2(cx - 330.0, cy - 150.0, 660.0, 320.0)
-	CardFace.set_hand("tally%d" % wave, boil)
-	CardFace.box_drawn(self, panel, clampf((t - 0.08) / 0.42, 0.0, 1.0),
-		Color(Palette.BONE_DIM, 0.55), 2.2, 2.4)
-
-	# The number, struck in. It overshoots its size and settles, the way a
-	# stamp bounces.
-	var pop := clampf((t - 0.30) / 0.26, 0.0, 1.0)
+	var pop := clampf((t - TALLY_PANE) / 0.22, 0.0, 1.0)
 	if pop > 0.0:
-		var swell := 1.0 + 0.35 * (1.0 - pop) - 0.12 * sin(pop * PI)
-		var size := int(96.0 * swell)
-		var label := "VIGIL %d" % wave
-		# a soft shadow first, so it reads over the dungeon behind
-		_text_center(cx + 3.0, cy - 44.0 + 3.0, label, size, Color(0.0, 0.0, 0.0, 0.5 * pop))
-		_text_center(cx, cy - 44.0, label, size, Color(Palette.BONE, pop))
+		var held := "is held"
+		if _tally_hurt > 0 and player.hp <= player.max_hp / 4:
+			held = "is held, barely"
+		var gold := YOURS.lerp(Color.WHITE, 0.6 * (1.0 - pop))
+		Lettering.centred(self, Lettering.aside(), cx, 812.0, held, 46 + int(16.0 * pow(1.0 - pop, 2.0)),
+			Color(gold, pop))
 
-	# struck through, left to right
-	CardFace.set_hand("tallyrule%d" % wave, boil)
-	CardFace.stroke_drawn(self, Vector2(cx - 250.0, cy - 14.0), Vector2(cx + 250.0, cy - 14.0),
-		clampf((t - 0.52) / 0.30, 0.0, 1.0), Color(Palette.BLOOD_BRIGHT, 0.9), 3.0, 2, 2.0)
-
-	var held := "HELD"
-	if _tally_hurt > 0 and player.hp <= player.max_hp / 4:
-		held = "HELD, BARELY"
-	var sub_a := clampf((t - 0.62) / 0.24, 0.0, 1.0)
-	_text_center(cx, cy + 26.0, held, 34, Color(Palette.BLOOD_BRIGHT, sub_a))
-
-	# the tally, counting itself out one line at a time
-	var rows := [
-		["%d slain" % _tally_kills, Palette.BONE_DIM],
-		["%d gold taken" % _tally_gold, Palette.COIN],
-		["%d harm suffered" % _tally_hurt if _tally_hurt > 0 else "untouched",
-			Palette.BLOOD_BRIGHT if _tally_hurt > 0 else Palette.XP_MID],
+	# the tally, counting itself out one column at a time
+	var cols := [
+		[_tally_kills, "slain", Palette.BONE],
+		[_tally_gold, "gold taken", YOURS],
+		[_tally_hurt, "harm suffered" if _tally_hurt > 0 else "untouched",
+			THEIRS if _tally_hurt > 0 else Color(0.80, 0.93, 0.62)],
 	]
-	for i in rows.size():
-		var ra := clampf((t - 0.86 - float(i) * 0.16) / 0.22, 0.0, 1.0)
+	for i in cols.size():
+		var ra := clampf((t - 1.35 - float(i) * 0.18) / 0.45, 0.0, 1.0)
 		if ra <= 0.0:
 			continue
-		# slides up the last few pixels as it lands
-		_text_center(cx, cy + 74.0 + float(i) * 34.0 + (1.0 - ra) * 8.0,
-			rows[i][0], 27, Color(rows[i][1], ra))
+		var x := cx + (float(i) - 1.0) * 290.0
+		var lift := (1.0 - ra) * 12.0
+		var n := roundi(float(cols[i][0]) * (1.0 - pow(1.0 - ra, 3.0)))
+		Lettering.centred(self, Lettering.strong(), x, 898.0 + lift, "%d" % n, 54, Color(cols[i][2], ra))
+		Lettering.centred(self, _font, x, 932.0 + lift, cols[i][1], 25, Color(Palette.BONE, 0.62 * ra))
 
 	# Now that nothing advances on its own, this is an instruction rather than a
 	# footnote -- so it breathes, to read as the screen waiting on you.
-	var hint := clampf((t - TALLY_DRAW_TIME * 0.62) / 0.4, 0.0, 1.0)
+	var hint := clampf((t - TALLY_DRAW_TIME * 0.84) / 0.4, 0.0, 1.0)
 	if hint > 0.0:
 		var breath := 0.62 + 0.38 * (0.5 + 0.5 * sin(t * 2.6))
-		_text_center(cx, panel.end.y + 46.0, "click, or press anything, to go on", 22,
+		Lettering.centred(self, Lettering.aside(), cx, 1018.0, "click, or press anything, to go on", 25,
 			Color(Palette.BONE_DIM, breath * hint))
 
 
-# Frames what you can see, not the map. Nested unfilled rects darkening
-# outward -- cheap, and it pulls the eye to the middle of the screen where the
-# fight is.
-# A chest you cannot see is a chest you will never walk to. Anything off-screen
-# gets a marker pinned at the screen edge, pointing the way.
-func _draw_chest_markers() -> void:
-	if state != State.PLAYING:
-		return
-	var v := view_rect()
-	var centre := view_centre()
-	for c in chests:
-		if v.grow(-20.0).has_point(c.position):
-			continue
-		var dir := (c.position - centre)
-		if dir.length() < 1.0:
-			continue
-		dir = dir.normalized()
-		var edge := screen * 0.5 + dir * (minf(screen.x, screen.y) * 0.40)
-		var pulse := 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.004)
-		draw_circle(edge, 13.0, Color(Palette.COIN, 0.16 * pulse))
-		var tip := edge + dir * 13.0
-		var a := edge + dir.rotated(2.5) * 10.0
-		var b := edge + dir.rotated(-2.5) * 10.0
-		draw_colored_polygon(PackedVector2Array([tip, a, b]), Color(Palette.COIN, 0.9))
-
-
-func _draw_vignette() -> void:
-	for i in 14:
-		var inset := float(i) * 11.0
-		var a := 0.06 * (1.0 - float(i) / 14.0)
-		draw_rect(Rect2(inset, inset, screen.x - inset * 2.0, screen.y - inset * 2.0),
-			Color(0.0, 0.0, 0.0, a), false, 11.0)
-
-
-func _draw_status() -> void:
-	draw_rect(Rect2(32, 32, 440, 34), Palette.ASH_DIM)
-	var frac := clampf(float(player.hp) / float(maxi(player.max_hp, 1)), 0.0, 1.0)
-	draw_rect(Rect2(32, 32, 440.0 * frac, 34), Palette.BLOOD)
-	_text(Vector2(42, 58), "%d / %d" % [maxi(player.hp, 0), player.max_hp], 24)
-
-	# Soul motes collected toward the next level.
-	draw_rect(Rect2(32, 76, 440, 14), Palette.ASH_DIM)
-	var xf := clampf(float(player.xp) / float(maxi(player.xp_to_next(), 1)), 0.0, 1.0)
-	draw_rect(Rect2(32, 76, 440.0 * xf, 14), Palette.BONE_DIM)
-	_text_right(472.0, 74.0, "LEVEL %d   %d/%d" % [player.level, player.xp, player.xp_to_next()],
-		20, Palette.ASH)
-
-	_text(Vector2(32, 130), "VIGIL %d" % wave, 34)
-	_text(Vector2(32, 164), "%d slain" % kills, 24, Palette.BONE_DIM)
-	_text(Vector2(32, 194), "%d gold" % run_gold, 24, Palette.COIN)
-	if player.revives > 0:
-		_text(Vector2(32, 222), "%d breath left" % player.revives, 22, Palette.BLOOD_BRIGHT)
-
-	_draw_minimap()
-	_draw_carried()
-	_draw_held_pacts()
-	_draw_boss_bar()
-
-
-# The vigil clock. Top centre, because it is the one number you end up watching
-# without deciding to, and the corner of the screen is where numbers go to be
-# ignored.
-#
-# It reddens and swells over the last ten seconds, one pulse a second, so "very
-# nearly through" arrives in peripheral vision rather than needing to be read.
-func _draw_vigil_clock() -> void:
-	var left := maxf(wave_time_left, 0.0)
-	var cx := screen.x * 0.5
-	var size := 52
-	var col := Palette.BONE_DIM
-	if left <= 10.0:
-		var beat := 0.5 + 0.5 * cos(left * TAU)
-		col = Palette.BONE_DIM.lerp(Palette.BLOOD_BRIGHT, 0.35 + 0.65 * beat)
-		size += int(6.0 * beat)
-	# A little ground behind it, so it stays legible when a brazier lights the
-	# floor underneath.
-	draw_rect(Rect2(cx - 92.0, 10.0, 184.0, 66.0), Color(0.0, 0.0, 0.0, 0.38))
-	_text_center(cx, 62.0, "%0.1f" % left, size, col)
-
-
-# Where the rest of the arena is.
-#
-# The map is 2x2 screens and the view only ever shows a quarter of it, so the
-# chest that expires when the vigil does, and the horde massing on a side you
-# are not looking at, are both permanently out of sight. The off-screen chest
-# markers pinned to the screen edge say which DIRECTION; this says how far, and
-# what else is over there.
-#
-# Deliberately sparse. No motes, no coins, no floor, and no rectangle marking
-# what is already on screen -- you can see what is on screen by looking at it.
-# Everything drawn here is something you cannot otherwise know.
-#
-# The frame is chapel masonry rather than UI chrome: PIT for the dark inside,
-# WALL_CAP for the edge, the same two values the dungeon walls are built from.
-func _draw_minimap() -> void:
-	# At 1x1 the whole arena is already in front of you and this would be a
-	# smaller, worse copy of the screen.
-	if MAP_SCREENS.x <= 1.0 and MAP_SCREENS.y <= 1.0:
-		return
-
-	var r := _minimap_rect()
-	var k := r.size / arena.size            # world units -> minimap units
-
-	draw_rect(r.grow(2.0), Color(0.0, 0.0, 0.0, 0.45))
-	draw_rect(r, Color(Palette.PIT, 0.88))
-	draw_rect(r, Palette.WALL_CAP, false, 1.0)
-
-	# Corner ticks. A plain outline this small reads as an unfinished box; four
-	# brighter corners give it an edge to end at without drawing a heavy frame
-	# around information that is mostly empty space.
-	var t := 9.0
-	for c in [[r.position, 1.0, 1.0], [Vector2(r.end.x, r.position.y), -1.0, 1.0],
-			[Vector2(r.position.x, r.end.y), 1.0, -1.0], [r.end, -1.0, -1.0]]:
-		var p: Vector2 = c[0]
-		var sx: float = c[1]
-		var sy: float = c[2]
-		draw_line(p, p + Vector2(t * sx, 0.0), Palette.BONE_DIM, 1.0)
-		draw_line(p, p + Vector2(0.0, t * sy), Palette.BONE_DIM, 1.0)
-
-	# Chests are SQUARES, everything alive is a circle. At three pixels a shape
-	# difference carries further than a hue difference does -- the same reason
-	# a coin is a flat disc and a mote is a haloed orb.
-	for c in chests:
-		var cp := r.position + c.position * k
-		draw_rect(Rect2(cp - Vector2(3.4, 3.4), Vector2(6.8, 6.8)), Palette.VOID)
-		draw_rect(Rect2(cp - Vector2(2.2, 2.2), Vector2(4.4, 4.4)), Palette.COIN)
-	for e in enemies:
-		if e.is_dying:
-			continue
-		var ep := r.position + e.position * k
-		if e.is_boss:
-			draw_circle(ep, 4.6, Palette.VOID)
-			draw_circle(ep, 3.2, Palette.BLOOD_BRIGHT)
-		else:
-			draw_circle(ep, 1.7, Palette.BLOOD_BRIGHT)
-
-	# Drawn last, so it is never buried under the horde standing on top of you.
-	var at := r.position + player.position * k
-	draw_circle(at, 4.2, Palette.VOID)
-	draw_circle(at, 2.8, Palette.BONE)
-
-
-func _minimap_rect() -> Rect2:
-	var h := MINIMAP_W * (arena.size.y / maxf(arena.size.x, 1.0))
-	return Rect2(screen.x - MINIMAP_W - MINIMAP_PAD, MINIMAP_PAD, MINIMAP_W, h)
-
-
-# A wide bar across the top while a boss lives. A different shape from your own
-# health, so the two are never confused at a glance.
-#
-# It sits BELOW the vigil clock, and carries its name inside itself rather than
-# under it -- stacked under the clock there was no room left for a second line
-# before it ran into the notice text.
-func _draw_boss_bar() -> void:
-	if boss == null or not is_instance_valid(boss) or boss.is_dying:
-		return
-	var w := 900.0
-	var x := screen.x * 0.5 - w * 0.5
-	var y := 86.0
-	var h := 30.0
-	draw_rect(Rect2(x - 3.0, y - 3.0, w + 6.0, h + 6.0), Color(Palette.BONE, 0.18))
-	draw_rect(Rect2(x, y, w, h), Palette.VOID_LIT)
-	var frac := clampf(float(boss.hp) / float(maxi(boss.max_hp, 1)), 0.0, 1.0)
-	draw_rect(Rect2(x, y, w * frac, h), Palette.BLOOD)
-	_text_center(screen.x * 0.5, y + 22.0, String(boss.kind.get("name", "")).to_upper(),
-		22, Palette.BONE)
-
-
-func _draw_carried() -> void:
-	if player.weapons.is_empty():
-		return
-	_text(Vector2(screen.x - 400.0, 166.0), "CARRIED", 22, Palette.ASH)
-	for i in player.weapons.size():
-		var w: Weapon = player.weapons[i]
-		_text(Vector2(screen.x - 400.0, 192.0 + float(i) * 52.0),
-			"%s   %d dmg  x%0.1f/s" % [w.data.get("name", "?"),
-				player.effective_damage(w), player.effective_rate(w)],
-			22, Palette.BONE_DIM)
-		if not w.bolts().is_empty():
-			var parts := []
-			for bi in w.live_bolt_count():
-				var bd := w.bolt_at(bi)
-				parts.append("%s x%0.1f/s" % [bd.get("name", "?"), player.effective_rate_of(w, bd)])
-			if w.has_locked_bolts():
-				parts.append("+%d sealed" % (w.bolts().size() - w.live_bolt_count()))
-			_text(Vector2(screen.x - 384.0, 218.0 + float(i) * 52.0),
-				"throws %s" % ", ".join(parts), 19, Palette.ASH)
-
-
-# The player must be able to watch the debt pile up. This list is the game
-# telling you, every second, exactly what you agreed to.
-func _draw_held_pacts() -> void:
-	if held_pacts.is_empty():
-		return
-	_text(Vector2(32, 264), "SWORN", 22, Palette.ASH)
-	var shown := mini(held_pacts.size(), 14)
-	for i in shown:
-		_text(Vector2(32, 296.0 + float(i) * 27.0), Pacts.name_of(held_pacts[i]), 21, Palette.BLOOD_BRIGHT)
-	if held_pacts.size() > shown:
-		_text(Vector2(32, 296.0 + float(shown) * 27.0),
-			"+%d more" % (held_pacts.size() - shown), 21, Palette.BONE_DIM)
-
-
+# Your light goes out first, and then the window does. Nothing is written until
+# there is nothing left to look at.
 func _draw_death() -> void:
-	var c := screen * 0.5
-	_text(Vector2(c.x - 260.0, c.y - 60.0), "YOU HAVE FALLEN", 52, Palette.BLOOD_BRIGHT)
-	_text(Vector2(c.x - 260.0, c.y - 16.0),
-		"%d vigils held   %d slain   %d pacts sworn" % [wave, kills, held_pacts.size()],
-		26, Palette.BONE_DIM)
+	var t := look.curtain.since_death()
+	var cx := screen.x * 0.5
+	var a := smoothstep(1.0, 1.9, t)
+	Lettering.centred(self, Lettering.title(), cx, 790.0 + 10.0 * (1.0 - a), "You Have Fallen", 104,
+		Color(THEIRS, a), 8)
+	var b := smoothstep(1.7, 2.3, t)
+	Lettering.centred(self, _font, cx, 842.0,
+		"in %s   \u00b7   %d slain   \u00b7   %d pacts sworn" % [
+			Lettering.vigil_name(wave).to_lower(), kills, held_pacts.size()],
+		28, Color(Palette.BONE, 0.80 * b), 6)
 
 	# What you are actually taking away from this.
-	draw_rect(Rect2(c.x - 260.0, c.y + 10.0, 520.0, 2.0), Color(Palette.COIN, 0.5))
-	_text(Vector2(c.x - 260.0, c.y + 52.0), "%d gold carried out" % run_gold, 34, Palette.COIN)
-	_text(Vector2(c.x - 260.0, c.y + 86.0), "%d gold in the purse" % Profile.gold, 24, Palette.BONE_DIM)
+	var c := smoothstep(2.1, 2.7, t)
+	Lettering.centred(self, Lettering.strong(), cx, 908.0, "%d gold carried out" % run_gold, 38, Color(YOURS, c), 6)
+	var purse := "%d in the purse" % Profile.gold
 	if player.luck > 0.0:
-		_text(Vector2(c.x - 260.0, c.y + 116.0),
-			"luck %d made the dark more generous" % int(player.luck), 21, Palette.ASH)
+		purse += ".   luck made the dark more generous"
+	Lettering.centred(self, _font, cx, 940.0, purse, 24, Color(Palette.BONE, 0.60 * c), 6)
 
-	_text(Vector2(c.x - 260.0, c.y + 156.0), "press R, or click, to rise again", 24, Palette.BONE_DIM)
-	_text(Vector2(c.x - 260.0, c.y + 188.0), "press C to spend it in the Chapel", 24, Palette.COIN)
+	var d := smoothstep(2.6, 3.2, t)
+	Lettering.centred(self, Lettering.aside(), cx, 1010.0,
+		"click, or press R, to rise again", 27, Color(Palette.BONE, 0.90 * d), 6)
+	Lettering.centred(self, Lettering.aside(), cx, 1044.0,
+		"press C to spend it in the Chapel", 25, Color(YOURS, 0.85 * d), 6)
 
 
 # --- the opening screen ----------------------------------------------------
 
 func _draw_character_screen() -> void:
 	for e in _embers:
-		draw_circle(e["pos"], e["size"], Color(Palette.BLOOD_BRIGHT, e["a"]))
+		var glow: float = e["a"]
+		draw_circle(e["pos"], e["size"], Color(1.0, 0.62, 0.24, glow))
 
 	var cx := screen.x * 0.5
-	var left := cx - 590.0
-	_text(Vector2(left, 150.0), "THE LONG VIGIL", 78, Palette.BONE)
-	draw_rect(Rect2(left, 176.0, 300.0, 2.0), Palette.BLOOD)
-	_text(Vector2(left, 226.0), "WHO HOLDS THE CHAPEL", 30, Palette.ASH)
-	_text(Vector2(left, 262.0),
-		"choose your damned. it is the last choice you make freely.", 24, Palette.BONE_DIM)
+	Lettering.centred(self, Lettering.title(), cx, 112.0, "The Long Vigil", 104, Palette.BONE, 10)
+	Lettering.centred(self, Lettering.aside(), cx, 162.0,
+		"who holds the chapel? it is the last choice you make freely.", 29, Color(Palette.BONE, 0.72), 7)
 
 	for i in offers.size():
-		_draw_character_card(i)
+		_draw_character_window(i)
 
-	_text(Vector2(left, screen.y - 110.0),
-		"click a card, or W/S and ENTER, or press 1-3"
-			+ "          WASD to move, everything else is automatic",
-		21, Palette.ASH_DIM)
+	Lettering.centred(self, _font, cx, screen.y - 72.0,
+		"WASD to move. everything else is automatic.", 25, Color(Palette.BONE, 0.66), 6)
+	Lettering.centred(self, _font, cx, screen.y - 40.0,
+		"click one, or press 1 to 3", 22, Color(Palette.BONE, 0.42), 6)
 
 
-func _draw_character_card(i: int) -> void:
+# The glass itself is a Lancet, behind us. This is who is standing in it.
+func _draw_character_window(i: int) -> void:
 	var c: Dictionary = offers[i]
 	var box := _card_rect(i)
 	var hot := _hover == i
-
-	draw_rect(box, Palette.VOID_LIT)
-	draw_rect(box, Palette.BLOOD if hot else Palette.ASH_DIM, false, 3.0 if hot else 2.0)
-
-	# The portrait well is deliberately LIGHTER than the card. These characters
-	# are near-black silhouettes; on a dark panel they simply disappear.
-	var well := Rect2(box.position + Vector2(16, 16), Vector2(200, 168))
-	draw_rect(well, Color(0.175, 0.175, 0.205))
-	draw_rect(well, Palette.ASH_DIM, false, 1.0)
+	var cx := box.get_center().x
+	var sill := box.end.y - 218.0
 
 	var a = _portraits[i] if i < _portraits.size() else null
 	if a != null:
-		a.draw_on(self, well.position + Vector2(100.0, 148.0), false,
-			Color.WHITE if hot else Color(0.86, 0.86, 0.86))
+		a.draw_on(self, Vector2(cx, sill - 4.0), false, Color.WHITE if hot else Color(0.62, 0.62, 0.70))
 	else:
-		var mid := well.position + Vector2(100.0, 74.0)
-		draw_circle(mid, 36.0, Palette.BONE if hot else Palette.BONE_DIM)
-		draw_arc(mid, 36.0, 0.0, TAU, 28, Palette.ASH, 3.0)
-		_text_center(well.position.x + 100.0, well.position.y + 148.0, "no art yet", 18, Palette.ASH_DIM)
+		draw_circle(Vector2(cx, sill - 90.0), 60.0, Palette.BONE if hot else Palette.BONE_DIM)
 
-	# Two columns with a hard 24px gutter between them. Text is fitted to the
-	# left column width, stats are right-aligned to the card edge, so the two
-	# can never meet in the middle.
-	var stats_right := box.end.x - 24.0
-	var stats_w := 280.0
-	var tx := box.position.x + 236.0
-	var tw := (stats_right - stats_w) - tx - 24.0
-	var y := box.position.y
-
-	_text_fit(Vector2(tx, y + 62.0), "%d)  %s" % [i + 1, c["name"]], 40,
-		Palette.BONE if hot else Palette.BONE_DIM, tw)
-	_text_fit(Vector2(tx, y + 108.0), c["blurb"], 24, Palette.BONE_DIM, tw)
-	_text_fit(Vector2(tx, y + 148.0), c["note"], 23, Palette.BLOOD_BRIGHT, tw)
-
-	_text_right(stats_right, y + 62.0, "%d health" % int(c["max_hp"]), 24, Palette.ASH, stats_w)
-	_text_right(stats_right, y + 98.0, "%d speed" % int(c["speed"]), 24, Palette.ASH, stats_w)
-	_text_right(stats_right, y + 148.0, String(c["weapon"]["name"]), 22, Palette.ASH, stats_w)
+	# A slab under the glass to cut the words into.
+	var slab := Rect2(box.position.x + 14.0, sill, box.size.x - 28.0, 204.0)
+	draw_rect(slab, Color(0.040, 0.040, 0.062, 0.94))
+	draw_line(slab.position, Vector2(slab.end.x, slab.position.y), Hud.LEAD_WORN, 2.0)
+	var y := slab.position.y
+	Lettering.centred(self, Lettering.title(), cx, y + 52.0, String(c["name"]), 48,
+		YOURS if hot else Color(Palette.BONE, 0.85))
+	Lettering.centred(self, Lettering.aside(), cx, y + 84.0, String(c["blurb"]), 24, Color(Palette.BONE, 0.70))
+	Lettering.centred(self, _font, cx, y + 121.0, String(c["note"]), _fitted(String(c["note"]), 24, slab.size.x - 32.0),
+		Color(Palette.BONE, 0.95 if hot else 0.72))
+	draw_line(Vector2(cx - 120.0, y + 138.0), Vector2(cx + 120.0, y + 138.0), Color(Hud.LEAD_WORN, 0.55), 1.0)
+	Lettering.centred(self, _font, cx, y + 165.0,
+		"%d health   \u00b7   %d speed" % [int(c["max_hp"]), int(c["speed"])], 23, Color(Palette.BONE, 0.72))
+	Lettering.centred(self, _font, cx, y + 190.0, String(c["weapon"]["name"]), 22, Color(YOURS, 0.75))
 
 
-# One card renderer for both the pact screen and the armoury -- they differ
-# only in which two lines of text they show.
+# One card renderer for pacts and chest cards -- they differ only in what is
+# written over them.
 func _draw_choice_screen(title: String, subtitle: String) -> void:
 	var cx := screen.x * 0.5
-	var left := cx - 500.0
-	draw_rect(Rect2(0, 0, screen.x, screen.y), Color(0.0, 0.0, 0.0, 0.70))
-
-	_text(Vector2(left, 226.0), title, 46, Palette.BONE)
-	draw_rect(Rect2(left, 244.0, 220.0, 2.0), Palette.BLOOD)
-	_text(Vector2(left, 286.0), subtitle, 24, Palette.BONE_DIM)
+	Lettering.centred(self, Lettering.title(), cx, 330.0, title, 62, Palette.BONE, 12)
+	Lettering.centred(self, Lettering.aside(), cx, 367.0, subtitle, 28, Color(Palette.BONE, 0.82), 8)
 
 	for i in offers.size():
 		CardFace.draw_card(self, _font, _card_rect(i), offers[i], _hover == i)
 
-	var many := "1-%d" % maxi(offers.size(), 1)
-	_text(Vector2(left, screen.y - 110.0),
-		"click a card, or W/S and ENTER, or press " + many, 21, Palette.ASH_DIM)
-
+	Lettering.centred(self, _font, cx, 912.0,
+		"click a card, or press 1 to %d" % maxi(offers.size(), 1), 24, Color(Palette.BONE, 0.60), 6)
 	if _pact_reason != PactReason.CHEST:
 		var cost := reroll_cost()
-		var afford := Profile.gold >= cost
-		_text(Vector2(left, screen.y - 74.0),
-			"press R to refuse them all   -   %d gold   (you hold %d)" % [cost, Profile.gold],
-			21, Palette.COIN if afford else Palette.ASH_DIM)
+		Lettering.centred(self, _font, cx, 950.0,
+			"press R to refuse them all for %d gold.   you hold %d" % [cost, Profile.gold], 24,
+			Color(YOURS, 0.95) if Profile.gold >= cost else Color(Palette.BONE, 0.35), 6)
 
 
-func _text(pos: Vector2, msg: String, size := 24, col := Palette.BONE) -> void:
-	draw_string(_font, pos, msg, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+func _width_of(font: Font, msg: String, size: int) -> float:
+	return font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 
 
-func _width(msg: String, size: int) -> float:
-	return _font.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-
-
-# Shrink the font until the string fits its column. In a hand-drawn HUD,
-# overlapping columns are otherwise only a matter of time -- someone writes a
-# longer pact name and it silently runs into whatever sits beside it. Every
-# card label goes through here or through _text_right, so it cannot happen.
+# Shrink the font until the string fits its column. On a hand-drawn screen,
+# overlapping text is otherwise only a matter of time -- someone writes a longer
+# line and it silently runs into whatever sits beside it.
 func _fitted(msg: String, size: int, max_w: float) -> int:
 	var s := size
-	while s > 12 and _width(msg, s) > max_w:
+	while s > 12 and _width_of(_font, msg, s) > max_w:
 		s -= 1
 	return s
-
-
-func _text_fit(pos: Vector2, msg: String, size: int, col: Color, max_w: float) -> void:
-	draw_string(_font, pos, msg, HORIZONTAL_ALIGNMENT_LEFT, -1, _fitted(msg, size, max_w), col)
-
-
-func _text_right(right_x: float, y: float, msg: String, size: int, col: Color, max_w := 4000.0) -> void:
-	var s := _fitted(msg, size, max_w)
-	draw_string(_font, Vector2(right_x - _width(msg, s), y), msg,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, s, col)
-
-
-func _text_center(cx: float, y: float, msg: String, size: int, col: Color) -> void:
-	draw_string(_font, Vector2(cx - _width(msg, size) * 0.5, y), msg,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)

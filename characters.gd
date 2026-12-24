@@ -139,6 +139,7 @@ const ALL := [
 			"bolts": [
 				{
 					"name": "Cut",
+					"fx": "cut",
 					"damage_mult": 1.0,
 					"rate_mult": 1.0,
 					"reach_mult": 1.0,
@@ -146,6 +147,7 @@ const ALL := [
 				},
 				{
 					"name": "Moonfall",
+					"fx": "moonfall",
 					"heavy": true,        # the big crescent, and the moon breaking
 					"damage_mult": 2.4,
 					"rate_mult": 0.35,    # a slow, heavy sweep
