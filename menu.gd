@@ -23,33 +23,26 @@ enum Mode { MAIN, PAUSE }
 # Display only -- the pause screen never writes to it. Null on the main menu,
 # where there is no run to describe.
 var player = null
+var vigil := 1
 
-var _embers: Array = []
+# What is behind the words. On the main menu it is the chapel from the door
+# (look/nave.gd); on the pause screen it is the fight you walked away from, and
+# only the sheet your numbers are written on.
+var _nave: Nave
+var _rose: Rose
+var _under: Control
+# What is written over them: the title, the smaller hand, and the candle that
+# burns beside whatever you are about to choose.
+var _words: Control
+var _dark: ColorRect
+
+var _asides := {}                      # button -> what it says after its name
+var _flame := Vector2.ZERO
+var _flame_lit := 0.0
+var _mouse_was := Vector2.ZERO
+var _mouse_rest := 99.0                # seconds since the mouse last moved
+var _leaving := false
 var _t := 0.0
-
-# ---------------------------------------------------------------------------
-# THE DARK BEHIND THE MENU
-#
-# The subtitle says something in the dark is still counting. It was the only
-# thing on screen making that claim -- the rest was a title, three buttons and
-# some drifting sparks, which is a menu, not a threat.
-#
-# So: braziers breathing on their own clocks (the same trick dungeon.gd uses, so
-# the menu and the floor feel like the same place), blood finding its way down
-# from the top, and EYES. The eyes do the most work by far. They open somewhere
-# in the dark, hold on you, and close, and nothing else has to be said.
-# ---------------------------------------------------------------------------
-# Everything atmospheric draws HERE, not on the menu itself.
-#
-# A Control's own _draw runs beneath its children, and Backdrop is an opaque
-# full-screen ColorRect -- so anything painted by this node was hidden behind
-# it. The drifting embers had been invisible since the day they were written,
-# which nobody noticed because the result looked like a deliberately plain
-# menu. This layer sits directly above the backdrop and below the text.
-var _dread_layer: Control
-var _braziers: Array = []
-var _eyes: Array = []
-var _drips: Array = []
 
 
 func _ready() -> void:
@@ -63,10 +56,8 @@ func _ready() -> void:
 		Settings.apply()
 
 	_wire()
+	_build_scene()
 	_apply_mode()
-	_seed_embers()
-	_seed_dread()
-	_make_dread_layer()
 	_show_settings(false)
 
 
@@ -99,6 +90,13 @@ func _wire() -> void:
 	sfx.drag_ended.connect(func(_c): Settings.save_all())
 	mus.drag_ended.connect(func(_c): Settings.save_all())
 
+	# One light, whichever way you are pointing it: whatever the mouse is over
+	# is also what enter will press.
+	for list in [_buttons, _settings_panel]:
+		for c: Control in list.get_children():
+			if c.focus_mode != Control.FOCUS_NONE:
+				c.mouse_entered.connect(c.grab_focus)
+
 
 func _apply_mode() -> void:
 	var paused := mode == Mode.PAUSE
@@ -109,15 +107,15 @@ func _apply_mode() -> void:
 	var carry := RunSave.summary()
 	$Buttons/Continue.visible = not paused and not carry.is_empty()
 	if $Buttons/Continue.visible:
-		$Buttons/Continue.text = "CONTINUE   (%s, vigil %d)" % [
-			carry["character"], carry["wave"]]
+		_asides[$Buttons/Continue] = "%s, %s" % [
+			carry["character"], Lettering.vigil_name(int(carry["wave"])).to_lower()]
 	$Buttons/NewVigil.visible = not paused
 	# A run in progress makes starting another an act of abandonment, so say so.
-	$Buttons/NewVigil.text = "BEGIN ANEW" if $Buttons/Continue.visible else "BEGIN THE VIGIL"
+	$Buttons/NewVigil.text = "Begin Anew" if $Buttons/Continue.visible else "Begin the Vigil"
 	# The Chapel is a between-runs place; reaching it mid-run would mean
 	# abandoning the vigil, which the pause menu already offers separately.
 	$Buttons/Chapel.visible = not paused
-	$Buttons/Chapel.text = "THE CHAPEL   (%d gold)" % Profile.gold
+	_asides[$Buttons/Chapel] = "%d gold to spend" % Profile.gold if Profile.gold > 0 else ""
 	$Buttons/Restart.visible = paused
 	$Buttons/MainMenu.visible = paused
 	$Buttons/Quit.visible = true
@@ -128,23 +126,18 @@ func _apply_mode() -> void:
 	_stats.visible = paused and player != null
 	if _stats.visible:
 		_build_stats()
-		# Make room: the buttons sit dead centre by default, which is where the
-		# middle column of numbers wants to be.
-		_buttons.offset_top = 120.0
-		_buttons.offset_bottom = 440.0
+	if _rose != null:
+		_rose.show_vigil(vigil, 0.0)
 
 	if paused:
-		_backdrop.color = Color(0.0, 0.0, 0.0, 0.88)
-		_title.text = "THE VIGIL PAUSES"
-		_title.add_theme_font_size_override("font_size", 56)
+		_backdrop.color = Color(0.012, 0.012, 0.026, 0.86)
 		_subtitle.text = "it is still out there, waiting"
-		_title.offset_top = 74.0
-		_title.offset_bottom = 174.0
-		_subtitle.offset_top = 170.0
-		_subtitle.offset_bottom = 210.0
-		$Hint.text = "esc to resume"
+		_subtitle.position.y = 226.0
+		_buttons.position.y = 322.0
+		_settings_panel.position.y = 322.0
+		$Hint.text = "esc to go back to it"
 	else:
-		_backdrop.color = Palette.VOID
+		_backdrop.color = Color(0.012, 0.012, 0.026)
 
 
 func _show_settings(on: bool) -> void:
@@ -152,7 +145,6 @@ func _show_settings(on: bool) -> void:
 	_buttons.visible = not on
 	if _stats != null:
 		_stats.visible = not on and mode == Mode.PAUSE and player != null
-	_title.visible = not on
 	_subtitle.visible = not on
 	# Give the keyboard something sensible to start on.
 	if on:
@@ -198,20 +190,22 @@ func _on_resume() -> void:
 
 
 func _on_chapel() -> void:
-	get_tree().change_scene_to_file("res://chapel.tscn")
+	_leave(func() -> void: get_tree().change_scene_to_file("res://chapel.tscn"))
 
 
 func _on_continue() -> void:
-	RunSave.pending = true
-	get_tree().change_scene_to_file("res://main.tscn")
+	_leave(func() -> void:
+		RunSave.pending = true
+		get_tree().change_scene_to_file("res://main.tscn"))
 
 
 func _on_new_vigil() -> void:
 	# Beginning again throws the old run away. It is already lost the moment a
 	# new one saves over it at vigil 1; clearing here just makes that honest.
-	RunSave.clear()
-	get_tree().paused = false
-	get_tree().change_scene_to_file("res://main.tscn")
+	_leave(func() -> void:
+		RunSave.clear()
+		get_tree().paused = false
+		get_tree().change_scene_to_file("res://main.tscn"))
 
 
 func _on_restart() -> void:
@@ -225,210 +219,151 @@ func _on_main_menu() -> void:
 
 
 func _on_quit() -> void:
-	get_tree().quit()
+	if _nave != null:
+		_nave.wide = 0.0               # it has seen enough of you
+	_leave(func() -> void: get_tree().quit())
 
 
-# --- atmosphere ------------------------------------------------------------
-
-func _seed_embers() -> void:
-	if mode == Mode.PAUSE:
-		return                     # the arena is already behind us
-	for i in 90:
-		_embers.append({
-			"pos": Vector2(randf() * 1920.0, randf() * 1080.0),
-			"vel": Vector2(randf_range(-8.0, 8.0), randf_range(-26.0, -9.0)),
-			"size": randf_range(1.0, 2.6),
-			"a": randf_range(0.10, 0.5),
-			"phase": randf() * TAU,
-		})
-
-
-# Everything here is MAIN-mode only. The pause menu has the arena behind it and
-# does not need a second one painted over the top.
-func _make_dread_layer() -> void:
-	_dread_layer = Control.new()
-	_dread_layer.name = "Dread"
-	# It covers the screen, so it must never take a click meant for a button.
-	_dread_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dread_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_dread_layer)
-	move_child(_dread_layer, 1)          # index 0 is Backdrop; the text follows
-	_dread_layer.draw.connect(_draw_dread)
-	# The frame is drawn around wherever the columns ended up, and a container
-	# does not know its own size until it has sorted its children -- which
-	# happens after _ready. Without this the box is drawn around a zero rect
-	# once and never corrected, because a paused menu has no _process to
-	# redraw it.
-	if _stats != null:
-		_stats.sort_children.connect(_dread_layer.queue_redraw)
-
-
-func _seed_dread() -> void:
-	if mode == Mode.PAUSE:
+# The dark comes down before anything changes. Only once, however many times
+# somebody clicks.
+func _leave(then: Callable) -> void:
+	if _leaving:
 		return
-	for i in 4:
-		_braziers.append({
-			"pos": Vector2(randf_range(120.0, 1800.0), randf_range(180.0, 940.0)),
-			"phase": randf() * TAU,
-			"rate": randf_range(3.4, 6.2),
-			"reach": randf_range(150.0, 260.0),
-		})
-	# Kept out of the middle third, where the title and buttons live -- something
-	# watching from behind the text is a readability problem, not atmosphere.
-	for i in 11:
-		var x := randf() * 1920.0
-		if absf(x - 960.0) < 300.0:
-			x += 460.0 * signf(x - 960.0)
-		_eyes.append({
-			"pos": Vector2(clampf(x, 40.0, 1880.0), randf_range(90.0, 1000.0)),
-			"gap": randf_range(0.6, 5.0),      # how far apart the two eyes sit
-			"wait": randf_range(1.0, 14.0),    # until it next opens
-			"open": 0.0,                       # 0 shut, 1 wide
-			"hold": 0.0,
-			"size": randf_range(2.6, 5.2),
-		})
-	for i in 5:
-		_drips.append(_new_drip())
+	_leaving = true
+	_dark.mouse_filter = Control.MOUSE_FILTER_STOP
+	var fall := create_tween()
+	fall.tween_property(_dark, "color:a", 1.0, 0.34).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	fall.tween_callback(then)
 
 
-func _new_drip() -> Dictionary:
-	return {
-		"x": randf() * 1920.0,
-		"len": 0.0,
-		"max": randf_range(60.0, 320.0),
-		"speed": randf_range(14.0, 46.0),
-		"wait": randf_range(0.0, 9.0),
-		"fade": 1.0,
-	}
+# --- the scene, and the words over it ----------------------------------------
+
+func _build_scene() -> void:
+	if mode == Mode.MAIN:
+		_nave = Nave.new()
+		add_child(_nave)
+		move_child(_nave, 1)           # index 0 is Backdrop; the text follows
+		_nave.setup(Profile.best_vigil, _who_is_standing_there())
+	else:
+		# The same window, from underneath, with the same thing looking through it.
+		_rose = Rose.new()
+		_rose.position = Vector2(1270.0, 880.0)
+		_rose.radius = 330.0
+		_rose.param("opacity", 0.62)
+		_rose.param("energy", 0.62)
+		_rose.param("unlit", 0.16)
+		add_child(_rose)
+		move_child(_rose, 1)
+		_under = _layer(_draw_sheet)
+		move_child(_under, 2)
+		# The sheet is drawn around wherever the columns ended up, and a container
+		# does not know its own size until it has sorted its children -- which
+		# happens after _ready.
+		_stats.sort_children.connect(_under.queue_redraw)
+	_words = _layer(_draw_words)
+	_title.visible = false             # written by hand, in _draw_words
+	for l: Label in [_subtitle, $Hint]:
+		l.add_theme_font_override("font", Lettering.aside())
+	_subtitle.add_theme_color_override("font_color", Color(Palette.BONE, 0.86))
+	$Hint.add_theme_color_override("font_color", Color(Palette.BONE, 0.50))
+
+	_dark = ColorRect.new()
+	_dark.color = Color(0.012, 0.012, 0.026, 0.0)
+	_dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_dark)
 
 
-func _tick_dread(delta: float) -> void:
-	for e in _eyes:
-		if e["hold"] > 0.0:
-			e["hold"] = float(e["hold"]) - delta
-			e["open"] = minf(float(e["open"]) + delta * 5.0, 1.0)
-			continue
-		if e["open"] > 0.0:
-			e["open"] = maxf(float(e["open"]) - delta * 2.2, 0.0)
-			continue
-		e["wait"] = float(e["wait"]) - delta
-		if e["wait"] <= 0.0:
-			# It opens somewhere ELSE each time. An eye that always returns to
-			# the same spot is a decoration; one that moves is something walking.
-			var x := randf() * 1920.0
-			if absf(x - 960.0) < 300.0:
-				x += 460.0 * signf(x - 960.0)
-			e["pos"] = Vector2(clampf(x, 40.0, 1880.0), randf_range(90.0, 1000.0))
-			e["hold"] = randf_range(0.7, 2.6)
-			e["wait"] = randf_range(3.0, 16.0)
+func _layer(drawer: Callable) -> Control:
+	var c := Control.new()
+	# It covers the screen, so it must never take a click meant for a button.
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.draw.connect(drawer)
+	add_child(c)
+	return c
 
-	for d in _drips:
-		if d["wait"] > 0.0:
-			d["wait"] = float(d["wait"]) - delta
-			continue
-		d["len"] = float(d["len"]) + float(d["speed"]) * delta
-		if d["len"] >= float(d["max"]):
-			d["fade"] = float(d["fade"]) - delta * 0.7
-			if d["fade"] <= 0.0:
-				var fresh := _new_drip()
-				for k in fresh:
-					d[k] = fresh[k]
+
+# Whoever you left in there. With nobody waiting, the three of them take turns.
+func _who_is_standing_there() -> Dictionary:
+	var carry := RunSave.summary()
+	for c in Characters.ALL:
+		if not carry.is_empty() and String(c["name"]) == String(carry["character"]):
+			return c
+	return Characters.ALL[Profile.runs % Characters.ALL.size()]
 
 
 func _process(delta: float) -> void:
-	if _embers.is_empty():
-		return
 	_t += delta
-	_tick_dread(delta)
-	if _dread_layer != null:
-		_dread_layer.queue_redraw()
-	var s := size
-	for e in _embers:
-		e["phase"] += delta
-		e["pos"] += e["vel"] * delta + Vector2(sin(e["phase"]) * 7.0 * delta, 0.0)
-		if e["pos"].y < -10.0:
-			e["pos"] = Vector2(randf() * s.x, s.y + 10.0)
-	queue_redraw()
+	var on := get_viewport().gui_get_focus_owner()
+	if on != null and is_ancestor_of(on):
+		var at := on.get_global_rect().position + Vector2(-32.0, on.size.y * 0.5 + 12.0)
+		_flame = at if _flame_lit <= 0.0 else _flame.lerp(at, 1.0 - exp(-delta * 22.0))
+		_flame_lit = minf(1.0, _flame_lit + delta * 5.0)
+	else:
+		_flame_lit = 0.0
+	_let_it_watch(on, delta)
+	_words.queue_redraw()
 
 
-func _draw_dread() -> void:
-	var ci := _dread_layer
-	# Order matters: light first, then what the light falls on, then the ash in
-	# front of it, then the dark closing in around the whole thing.
-	_draw_braziers(ci)
-	_draw_drips(ci)
-	_draw_eyes(ci)
-	for e in _embers:
-		ci.draw_circle(e["pos"], e["size"], Color(Palette.BLOOD_BRIGHT, e["a"]))
-	_draw_creep(ci)
+# It looks at your hand; when your hand is still it looks at what you are about
+# to choose. It does not like being asked to let you go.
+func _let_it_watch(on: Control, delta: float) -> void:
+	var mouse := get_local_mouse_position()
+	_mouse_rest = 0.0 if mouse.distance_to(_mouse_was) > 1.0 else _mouse_rest + delta
+	_mouse_was = mouse
+	var at := mouse if _mouse_rest < 2.5 or on == null else on.get_global_rect().get_center()
+	var lid := 0.46 if on == $Buttons/Quit else 1.0
+	if _nave != null:
+		_nave.watching = at
+		if not _leaving:
+			_nave.wide = lid
+	elif _rose != null:
+		_rose.look = _rose.look.lerp((at - _rose.position) / Vector2(620.0, 520.0), 1.0 - exp(-delta * 6.0))
+		_rose.eye_open = lerpf(_rose.eye_open, lid * 0.8, 1.0 - exp(-delta * 9.0))
 
-	if _stats != null and _stats.visible:
-		# One inked box around the numbers, the same hand as the pact cards, so
-		# the pause screen belongs to the same object as the rest of the game.
-		CardFace.set_hand("stat_sheet")
-		CardFace.sketch_box(ci, _stats.get_rect().grow(40.0),
-			Color(0.78, 0.72, 0.60, 0.22), 1.5)
 
+func _draw_words() -> void:
+	var title := Lettering.title()
 	if mode == Mode.MAIN:
-		# The rule under the title is inked and boils, like the cards.
-		#
-		# It sits BELOW the subtitle. At its old y of 237 it ran through the
-		# bottoms of THE LONG VIGIL like a strikethrough -- which nobody had seen,
-		# because until this layer existed the backdrop covered it entirely.
-		var cx := size.x * 0.5
-		CardFace.set_hand("menurule", CardFace.boil_frame(_t))
-		CardFace.stroke(ci, Vector2(cx - 150.0, 306.0), Vector2(cx + 150.0, 306.0),
-			Palette.BLOOD, 2.6, 2, 2.0)
+		Lettering.write(_words, title, Vector2(148.0, 238.0), "The Long", 116, Palette.BONE, 14)
+		Lettering.write(_words, title, Vector2(138.0, 424.0), "Vigil", 236, Color(1.0, 0.97, 0.90), 18)
+	else:
+		Lettering.write(_words, title, Vector2(148.0, 206.0),
+			"Settings" if _settings_panel.visible else "The Vigil Pauses", 88, Palette.BONE, 12)
+
+	if _buttons.visible:
+		for b: Button in _asides:
+			if not b.visible or _asides[b] == "":
+				continue
+			var wide := Lettering.width(title, b.text, b.get_theme_font_size("font_size"))
+			Lettering.write(_words, Lettering.aside(), b.get_global_rect().position + Vector2(wide + 20.0, b.size.y * 0.5 + 11.0),
+				_asides[b], 27, Color(1.0, 0.86, 0.60, 0.92 if b.has_focus() else 0.55), 6)
+
+	if _flame_lit > 0.0:
+		var tall := Vector2(12.0, 18.0) * 2.6 * _flame_lit
+		for i in 3:
+			_words.draw_circle(_flame + Vector2(0.0, -16.0), (30.0 - 8.0 * float(i)) * _flame_lit, Color(1.0, 0.55, 0.16, 0.055))
+		_words.draw_texture_rect_region(SpriteAnim.texture_for("res://assets/look/flame.png"),
+			Rect2(_flame - Vector2(tall.x * 0.5, tall.y), tall),
+			Rect2(float(int(_t * 12.0) % 10) * 12.0, 0.0, 12.0, 18.0))
 
 
-func _draw_braziers(ci: CanvasItem) -> void:
-	for b in _braziers:
-		var rate: float = b["rate"]
-		var flick := 0.84 + 0.16 * sin(_t * rate + float(b["phase"]))
-		flick += 0.06 * sin(_t * rate * 2.7)      # a second, faster tremor
-		var reach: float = float(b["reach"]) * flick
-		for i in 9:
-			var k := 1.0 - float(i) / 9.0
-			ci.draw_circle(b["pos"], reach * k, Color(Palette.BLOOD, 0.020 * (1.0 - k) + 0.008))
-
-
-# Eyes. They open somewhere in the dark, hold, and close.
-func _draw_eyes(ci: CanvasItem) -> void:
-	for e in _eyes:
-		var o: float = e["open"]
-		if o <= 0.01:
-			continue
-		var s: float = e["size"]
-		var gap: float = 9.0 + float(e["gap"]) * 3.0
-		for d in [-1.0, 1.0]:
-			var at: Vector2 = e["pos"] + Vector2(d * gap, 0.0)
-			# a faint hint of the head around them, so they are not two dots
-			ci.draw_circle(at, s * 5.0 * o, Color(Palette.BLOOD, 0.030 * o))
-			# the lid closing squashes the eye rather than fading it
-			ci.draw_circle(at, s * o, Color(Palette.BLOOD_BRIGHT, 0.85 * o))
-			ci.draw_circle(at, s * 0.45 * o, Color(1.0, 0.80, 0.72, 0.9 * o))
-
-
-# Blood, finding its way down from somewhere above the screen.
-func _draw_drips(ci: CanvasItem) -> void:
-	for d in _drips:
-		var l: float = d["len"]
-		if l <= 0.5:
-			continue
-		var a: float = clampf(d["fade"], 0.0, 1.0) * 0.55
-		var x: float = d["x"]
-		ci.draw_line(Vector2(x, 0.0), Vector2(x, l), Color(Palette.BLOOD, a * 0.7), 2.0)
-		ci.draw_circle(Vector2(x, l), 2.6, Color(Palette.BLOOD_BRIGHT, a))
-
-
-# The dark leaning in at the edges, breathing slowly. Nested unfilled rects
-# rather than a texture -- cheap, and it pulls the eye to the middle.
-func _draw_creep(ci: CanvasItem) -> void:
-	var breath := 0.86 + 0.14 * sin(_t * 0.55)
-	for i in 26:
-		var k := float(i)
-		ci.draw_rect(Rect2(k * 5.0, k * 5.0, size.x - k * 10.0, size.y - k * 10.0),
-			Color(0.0, 0.0, 0.0, 0.055 * breath), false, 6.0)
+# The page your numbers are on: dark glass in lead, one light for each column.
+func _draw_sheet() -> void:
+	if not _stats.visible:
+		return
+	var r := _stats.get_rect().grow_individual(38.0, 34.0, 38.0, 40.0)
+	_under.draw_rect(r.grow(7.0), Color(0, 0, 0, 0.5))
+	_under.draw_rect(r, Color(0.050, 0.052, 0.088, 0.94))
+	var cols := _stats.get_children()
+	for i in range(1, cols.size()):
+		var c: Control = cols[i]
+		var x := _stats.position.x + c.position.x - float(_stats.get_theme_constant("separation")) * 0.5
+		_under.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), Hud.LEAD, 7.0)
+		_under.draw_line(Vector2(x - 3.0, r.position.y), Vector2(x - 3.0, r.end.y), Color(Hud.LEAD_WORN, 0.35), 1.0)
+	_under.draw_rect(r, Hud.LEAD, false, 9.0)
+	_under.draw_rect(r.grow(5.0), Color(Hud.LEAD_WORN, 0.75), false, 1.0)
 
 
 # --- your measure ------------------------------------------------------------
@@ -443,8 +378,9 @@ func _build_stats() -> void:
 			c.remove_child(old)
 			old.queue_free()
 	var sections: Array = StatSheet.sections(player)
+	_stats.set_deferred("size", Vector2(_stats.size.x, 0.0))     # as tall as what is on it
 	for i in mini(sections.size(), cols.size()):
-		cols[i].add_child(_stat_head(String(sections[i]["title"])))
+		cols[i].add_child(_stat_head(String(sections[i]["title"]).capitalize()))
 		for row in sections[i]["rows"]:
 			cols[i].add_child(_stat_row(row))
 
@@ -452,8 +388,9 @@ func _build_stats() -> void:
 func _stat_head(text: String) -> Control:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", 19)
-	l.add_theme_color_override("font_color", Palette.BLOOD_BRIGHT)
+	l.add_theme_font_override("font", Lettering.title())
+	l.add_theme_font_size_override("font_size", 34)
+	l.add_theme_color_override("font_color", UiTheme.GOLD)
 	return l
 
 
@@ -465,17 +402,19 @@ func _stat_row(row: Dictionary) -> Control:
 	var k := Label.new()
 	k.text = String(row["k"])
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	k.add_theme_font_size_override("font_size", 21)
-	k.modulate = Color(1.0, 1.0, 1.0, 0.60)
+	k.add_theme_font_size_override("font_size", 23)
+	k.modulate = Color(1.0, 1.0, 1.0, 0.66)
 	h.add_child(k)
 	var v := Label.new()
 	v.text = String(row["v"])
-	v.add_theme_font_size_override("font_size", 21)
+	v.add_theme_font_override("font", Lettering.strong())
+	v.add_theme_font_size_override("font_size", 24)
 	h.add_child(v)
 	if String(row["n"]) != "":
 		var note := Label.new()
 		note.text = String(row["n"])
-		note.add_theme_font_size_override("font_size", 17)
-		note.modulate = Color(1.0, 1.0, 1.0, 0.40)
+		note.add_theme_font_override("font", Lettering.aside())
+		note.add_theme_font_size_override("font_size", 20)
+		note.modulate = Color(1.0, 1.0, 1.0, 0.55)
 		h.add_child(note)
 	return h

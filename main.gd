@@ -513,6 +513,7 @@ func _open_pause_menu() -> void:
 	var menu: Control = (load("res://menu.tscn") as PackedScene).instantiate()
 	menu.mode = 1                          # Menu.Mode.PAUSE
 	menu.player = player                   # so it can show what the run has made you
+	menu.vigil = wave
 	layer.add_child(menu)
 	add_child(layer)
 	get_tree().paused = true
