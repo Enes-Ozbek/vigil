@@ -325,6 +325,11 @@ func _draw() -> void:
 		# Above 1.0 the creature shader burns it toward white. A hit is a flash
 		# of light on something dark, and red already means something else here.
 		var tint := Color(1.75, 1.75, 1.75) if _hurt_flash > 0.0 and not is_dying else Color.WHITE
+		if is_dying and not is_boss:
+			# A dead one stops catching the light, so in a crowd the bright
+			# edges are only ever the ones still coming.
+			var out := 1.0 - 0.55 * smoothstep(0.0, 0.12, _anim.time)
+			tint = Color(out, out, out)
 		tint.a = _wholeness()
 		_anim.draw_on(self, Vector2.ZERO, _face_left, tint)
 		_draw_stuck()

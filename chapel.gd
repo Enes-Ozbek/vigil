@@ -52,6 +52,7 @@ func _ready() -> void:
 	Profile.load_all()
 	_build_portraits()
 	_build_wall()
+	Dusk.lift(self)
 
 
 func _build_portraits() -> void:
@@ -166,7 +167,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _view == View.TREE:
 			_go(View.PICK)
 		else:
-			get_tree().change_scene_to_file("res://menu.tscn")
+			Dusk.fall(self, func() -> void: get_tree().change_scene_to_file("res://menu.tscn"))
 		get_viewport().set_input_as_handled()
 		return
 

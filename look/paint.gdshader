@@ -19,9 +19,16 @@ uniform sampler2D ramps : filter_nearest, repeat_disable;
 uniform sampler2D light : filter_linear, repeat_disable;
 uniform vec2 origin = vec2(0.0);         // where world (0,0) is, in pixels
 uniform float zoom = 2.0;                // pixels to one world unit
+// Whoever is playing, as the middle and half the size of their body in world
+// units. Nothing of yours is allowed to hide you: strokes that would be painted
+// over this space fade to `spare` of themselves. What is THEIRS still lands on
+// you, because that you do need to see.
+uniform vec4 you = vec4(0.0, 0.0, 0.0, 0.0);
+uniform float spare = 1.0;
 
 const float ROWS = 16.0;
 const float TONES = 7.0;
+const float RUBY = 6.0;                  // their magic, and your blood
 
 varying vec4 stroke;
 
@@ -65,5 +72,9 @@ void fragment() {
 	float cover = b.a * alive;
 	cover = mix(floor(cover * 6.0 + 0.5) / 6.0, cover, 0.35);
 	float a = clamp(cover * stroke.a, 0.0, 1.0);
+	if (you.z > 0.0 && abs(row - RUBY) > 0.5) {
+		float out_of_the_way = smoothstep(0.78, 1.30, length((floor(w) + 0.5 - you.xy) / you.zw));
+		a *= mix(spare, 1.0, floor(out_of_the_way * 4.0 + 0.5) / 4.0);
+	}
 	COLOR = vec4(col * a, a * (1.0 - adds));
 }

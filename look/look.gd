@@ -55,6 +55,7 @@ var _mood_k := 0.0
 var _hurt := 0.0             # the last blow, dying away
 var _dark := 0.0             # 1 once you are dead and your light has gone out
 var _is_dead := false
+var _bodies := {}              # sprite and row -> where the body is in the frame
 var _met_boss := true
 var _beat := 0.0
 
@@ -168,7 +169,7 @@ func boss_down(at: Vector2) -> void:
 
 # `share` is how much of everything you had it took.
 func hurt(share: float) -> void:
-	_hurt = clampf(maxf(_hurt, 0.45 + share * 2.4), 0.0, 1.0)
+	_hurt = clampf(maxf(_hurt, 0.42 + share * 1.9), 0.0, 0.92)
 	vfx.player_hurt(main.player.position)
 
 
@@ -213,6 +214,7 @@ func _process(delta: float) -> void:
 	if player.visible:
 		_carry_a_light(player)
 	light.commit()
+	vfx.keep_clear_of(_body_of(player))
 	_draw_the_veil(player, delta, pixels)
 	for i in _windows.size():
 		_windows[i].visible = main.state == main.State.CHARACTER
@@ -252,6 +254,11 @@ func _tell_the_time(delta: float) -> void:
 	if main.boss != null and is_instance_valid(main.boss):
 		target = target.lerp(main.boss.position, 0.5)
 	rose.look = (target - rose.position) / 160.0
+	if _is_dead:
+		# The one in the floor goes out along with the one in the window.
+		rose.current = -1
+		for i in Rose.COUNT:
+			rose.lit[i] = minf(rose.lit[i], curtain.rose.lit[i])
 
 
 func _watch_enemies(delta: float) -> void:
@@ -298,6 +305,26 @@ func _carry_a_light(player: Player) -> void:
 		light.blob(e.position + Vector2(0.0, -1.0), Vector2(e.radius * 1.05, e.radius * 0.42),
 			0.55 * e._wholeness())
 	light.blob(player.position + Vector2(0.0, -1.0), Vector2(15.0, 5.5), 0.55)
+
+
+# The part of the screen you take up, as a middle and a half-size. Measured off
+# the art, once for each way it can be standing, because the Vessel is a post
+# and the Poacher is a bush.
+func _body_of(player: Player) -> Vector4:
+	var a: SpriteAnim = player._anim
+	if a == null or a.texture == null or not player.visible:
+		return Vector4(player.position.x, player.position.y, 15.0, 15.0) if player.visible else Vector4.ZERO
+	var key := "%s %d" % [a.texture.resource_path, a.row]
+	if not _bodies.has(key):
+		var fs := a.frame_size
+		var used := a.texture.get_image().get_region(Rect2i(0, a.row * fs.y, fs.x, fs.y)).get_used_rect()
+		_bodies[key] = Rect2((Vector2(used.position) - a.pivot) * a.scale, Vector2(used.size) * a.scale)
+	var r: Rect2 = _bodies[key]
+	var mid := r.get_center()
+	if player._face_left:
+		mid.x = -mid.x
+	mid += player.position
+	return Vector4(mid.x, mid.y, clampf(r.size.x * 0.5, 9.0, 17.0), clampf(r.size.y * 0.5, 14.0, 30.0))
 
 
 func _draw_the_veil(player: Player, delta: float, pixels: float) -> void:

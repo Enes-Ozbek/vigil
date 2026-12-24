@@ -82,9 +82,12 @@ void fragment() {
 	// The same light seen from just outside the edge is what falls on the edge.
 	vec3 out_l = texture(light, SCREEN_UV + dir * SCREEN_PIXEL_SIZE * 14.0).rgb * 2.0;
 	float turn = smoothstep(0.004, 0.030, steep);
+	// However dark it is where they are standing, the edge never goes out. The
+	// dark is allowed to hide what they are, not that they are there.
+	out_l *= clamp(0.60 / max(dot(out_l, LUMA), 0.001), 1.0, 1.9);
 	out_l *= min(1.0, 0.85 / max(max(max(out_l.r, out_l.g), out_l.b), 0.001));   // coloured, never white
 	vec3 glow = out_l * (lit_edge * 0.58 + near_edge * 0.16) * turn;
-	glow += moon * top_edge * 0.26;
+	glow += moon * top_edge * 0.36;
 	// A pale thing is already lit; it is the black ones that need the edge.
 	glow *= rim * (1.0 - 0.75 * smoothstep(0.35, 0.85, hi));
 

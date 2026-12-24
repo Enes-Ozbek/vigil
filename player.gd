@@ -90,7 +90,7 @@ var _dead := false
 
 
 func _ready() -> void:
-	z_index = -1              # keep the HUD drawn on top of us
+	z_index = 0               # over the crowd: however many are on you, you can find yourself
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	Look.dress(self)
 	hp = max_hp

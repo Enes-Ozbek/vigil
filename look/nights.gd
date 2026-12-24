@@ -56,8 +56,8 @@ const HOURS := [
 #   horde   there are so many of them that the air is thick with it
 #   alone   there are very few of them, and you can see every one
 const MOODS := {
-	"blood": {"moon": Color(0.96, 0.30, 0.44), "dim": 0.52, "glass": Color(1.00, 0.16, 0.20),
-		"shaft": 0.85, "haze": Color(0.150, 0.012, 0.030), "fog": 0.25},
+	"blood": {"moon": Color(0.80, 0.42, 0.62), "dim": 0.50, "glass": Color(1.00, 0.18, 0.24),
+		"shaft": 0.95, "haze": Color(0.130, 0.012, 0.045), "fog": 0.25},
 	"horde": {"moon": Color(0.70, 0.66, 0.74), "dim": 0.50, "glass": Color(0.72, 0.66, 0.80),
 		"shaft": 0.30, "haze": Color(0.095, 0.085, 0.115), "fog": 1.00},
 	"alone": {"moon": Color(0.62, 0.80, 1.00), "dim": 0.40, "glass": Color(0.78, 0.94, 1.00),

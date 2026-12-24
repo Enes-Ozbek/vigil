@@ -1,5 +1,5 @@
 shader_type canvas_item;
-render_mode blend_add, unshaded;
+render_mode blend_premul_alpha, unshaded;
 
 // One light. Drawn as a square; COLOR.rgb is its hue, COLOR.a its strength.
 //
@@ -20,5 +20,12 @@ void fragment() {
 	float f = clamp(1.0 - length(UV * 2.0 - 1.0), 0.0, 1.0);
 	f = f * f * (1.0 + 1.7 * f) / 2.7;
 	vec3 deep = pow(max(tint.rgb, vec3(0.0)), vec3(1.75));
-	COLOR = vec4(mix(deep, tint.rgb, smoothstep(0.0, 0.7, f)) * f * tint.a * 0.5, 1.0);
+	vec3 col = mix(deep, tint.rgb, smoothstep(0.0, 0.7, f)) * f * tint.a * 0.5;
+
+	// Two candles are brighter than one, but ten spells landing on one slab are
+	// not a white hole in the floor. The stronger a light is, the more it takes
+	// over from what was there instead of adding to it, so however much goes off
+	// at once the stone stays a colour.
+	float strong = clamp(max(max(col.r, col.g), col.b), 0.0, 1.0);
+	COLOR = vec4(col, strong * 0.72);
 }

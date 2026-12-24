@@ -246,6 +246,7 @@ func _ready() -> void:
 	look = Look.new()
 	add_child(look)
 	look.setup(self)
+	Dusk.lift(self)
 
 	player = Player.new()
 	player.position = arena.size * 0.5
@@ -327,6 +328,10 @@ func _update_view() -> void:
 		dungeon.view = view_rect()
 
 
+func _rise_again() -> void:
+	Dusk.fall(self, func() -> void: get_tree().reload_current_scene())
+
+
 func _process(delta: float) -> void:
 	# Only a mouse that actually MOVED gets to take the highlight back.
 	var m := get_local_mouse_position()
@@ -346,9 +351,9 @@ func _process(delta: float) -> void:
 			_tick_tally(delta)
 		State.DEAD:
 			if Input.is_key_pressed(KEY_R):
-				get_tree().reload_current_scene()
+				_rise_again()
 			elif Input.is_key_pressed(KEY_C):
-				get_tree().change_scene_to_file("res://chapel.tscn")
+				Dusk.fall(self, func() -> void: get_tree().change_scene_to_file("res://chapel.tscn"))
 
 	# The chest cards are hand-inked -- a few thousand wobbly strokes between
 	# the three of them -- and nothing on that screen moves. Redrawing them
@@ -395,7 +400,7 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if state == State.DEAD:
-			get_tree().reload_current_scene()
+			_rise_again()
 			return
 		var i := _card_at(event.position)
 		if i >= 0:

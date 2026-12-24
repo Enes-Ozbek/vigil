@@ -34,14 +34,12 @@ var _under: Control
 # What is written over them: the title, the smaller hand, and the candle that
 # burns beside whatever you are about to choose.
 var _words: Control
-var _dark: ColorRect
 
 var _asides := {}                      # button -> what it says after its name
 var _flame := Vector2.ZERO
 var _flame_lit := 0.0
 var _mouse_was := Vector2.ZERO
 var _mouse_rest := 99.0                # seconds since the mouse last moved
-var _leaving := false
 var _t := 0.0
 
 
@@ -190,11 +188,11 @@ func _on_resume() -> void:
 
 
 func _on_chapel() -> void:
-	_leave(func() -> void: get_tree().change_scene_to_file("res://chapel.tscn"))
+	Dusk.fall(self, func() -> void: get_tree().change_scene_to_file("res://chapel.tscn"))
 
 
 func _on_continue() -> void:
-	_leave(func() -> void:
+	Dusk.fall(self, func() -> void:
 		RunSave.pending = true
 		get_tree().change_scene_to_file("res://main.tscn"))
 
@@ -202,38 +200,28 @@ func _on_continue() -> void:
 func _on_new_vigil() -> void:
 	# Beginning again throws the old run away. It is already lost the moment a
 	# new one saves over it at vigil 1; clearing here just makes that honest.
-	_leave(func() -> void:
+	Dusk.fall(self, func() -> void:
 		RunSave.clear()
 		get_tree().paused = false
 		get_tree().change_scene_to_file("res://main.tscn"))
 
 
 func _on_restart() -> void:
-	get_tree().paused = false
-	get_tree().reload_current_scene()
+	Dusk.fall(self, func() -> void:
+		get_tree().paused = false
+		get_tree().reload_current_scene())
 
 
 func _on_main_menu() -> void:
-	get_tree().paused = false
-	get_tree().change_scene_to_file("res://menu.tscn")
+	Dusk.fall(self, func() -> void:
+		get_tree().paused = false
+		get_tree().change_scene_to_file("res://menu.tscn"))
 
 
 func _on_quit() -> void:
 	if _nave != null:
 		_nave.wide = 0.0               # it has seen enough of you
-	_leave(func() -> void: get_tree().quit())
-
-
-# The dark comes down before anything changes. Only once, however many times
-# somebody clicks.
-func _leave(then: Callable) -> void:
-	if _leaving:
-		return
-	_leaving = true
-	_dark.mouse_filter = Control.MOUSE_FILTER_STOP
-	var fall := create_tween()
-	fall.tween_property(_dark, "color:a", 1.0, 0.34).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
-	fall.tween_callback(then)
+	Dusk.fall(self, func() -> void: get_tree().quit())
 
 
 # --- the scene, and the words over it ----------------------------------------
@@ -266,12 +254,8 @@ func _build_scene() -> void:
 		l.add_theme_font_override("font", Lettering.aside())
 	_subtitle.add_theme_color_override("font_color", Color(Palette.BONE, 0.86))
 	$Hint.add_theme_color_override("font_color", Color(Palette.BONE, 0.50))
-
-	_dark = ColorRect.new()
-	_dark.color = Color(0.012, 0.012, 0.026, 0.0)
-	_dark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dark.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_dark)
+	if mode == Mode.MAIN:
+		Dusk.lift(self)
 
 
 func _layer(drawer: Callable) -> Control:
@@ -316,7 +300,7 @@ func _let_it_watch(on: Control, delta: float) -> void:
 	var lid := 0.46 if on == $Buttons/Quit else 1.0
 	if _nave != null:
 		_nave.watching = at
-		if not _leaving:
+		if not has_meta("leaving"):
 			_nave.wide = lid
 	elif _rose != null:
 		_rose.look = _rose.look.lerp((at - _rose.position) / Vector2(620.0, 520.0), 1.0 - exp(-delta * 6.0))

@@ -71,7 +71,7 @@ const LOUD := {
 #   bare   the effect IS the projectile, so its sprite is not drawn on top
 const SHOTS := {
 	"cinder": {"ramp": Ramp.EMBER, "bare": true, "tier": Tier.HIT},
-	"skull": {"ramp": Ramp.GRAVE, "bare": false, "tier": Tier.HIT},
+	"skull": {"ramp": Ramp.GRAVE, "bare": true, "tier": Tier.HIT},
 	"sever": {"ramp": Ramp.MOONSTONE, "bare": false, "tier": Tier.HIT},
 	"arrow": {"ramp": Ramp.WAIL, "bare": false, "tier": Tier.TAP},
 	"spite": {"ramp": Ramp.EMBER, "bare": false, "tier": Tier.HIT},
@@ -170,8 +170,10 @@ var _ring_layer: Node2D
 var _air_layer: Node2D
 var _sheet: Texture2D
 var _paint: ShaderMaterial
+var _paint_high: ShaderMaterial  # the same, but it keeps off whoever is playing
 var _ink: ShaderMaterial
 var _t := 0.0
+var _healed := 0.0             # when the next claw mark may land on you
 
 
 func setup(owner_main: Node2D, light_tex: Texture2D, ghost_mat: Material) -> void:
@@ -182,13 +184,15 @@ func setup(owner_main: Node2D, light_tex: Texture2D, ghost_mat: Material) -> voi
 	_paint.shader = preload("res://look/paint.gdshader")
 	_paint.set_shader_parameter("ramps", ramps)
 	_paint.set_shader_parameter("light", light_tex)
+	_paint_high = _paint.duplicate()
+	_paint_high.set_shader_parameter("spare", 0.14)
 	_ink = ShaderMaterial.new()
 	_ink.shader = preload("res://look/ring.gdshader")
 	_ink.set_shader_parameter("ramps", ramps)
 
 	_ring_layer = _layer(-42, _ink, _draw_rings)
 	_floor_layer = _layer(-40, _paint, _draw_low)
-	_air_layer = _layer(8, _paint, _draw_high)
+	_air_layer = _layer(8, _paint_high, _draw_high)
 	_ghost_layer = _layer(-1, ghost_mat, _draw_ghosts)
 	_ghost_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
@@ -584,6 +588,11 @@ func boss_fall(e: Enemy) -> void:
 # --- being hit --------------------------------------------------------------
 
 func player_hurt(at: Vector2) -> void:
+	# One mark at a time. With a crowd on you this is called several times a
+	# second, and a stack of claw marks is a red fence with you behind it.
+	if _t < _healed:
+		return
+	_healed = _t + 0.42
 	flash(at, Tier.HIT, Ramp.RUBY)
 	var c := bit(Brush.CLAW, Ramp.RUBY, at + Vector2(0.0, -16.0), 0.26, 19.0, 23.0)
 	c.rot = randf_range(-0.9, -0.3)
@@ -1042,8 +1051,13 @@ func _draw_shot(b: Bullet) -> void:
 			_stroke(_air_layer, boil, Ramp.RUBY, b.position - dir * half * 0.52 * gone, ang,
 				Vector2(half * gone, half), 1.0, 0.0, 1.0)
 		"skull":
-			_stroke(_air_layer, boil, Ramp.GRAVE, b.position - dir * 14.0 * gone, ang,
-				Vector2(23.0 * gone, 13.0), 0.72, 0.10, 0.80)
+			# The bone is bone and only the cold behind it is magic, so what is
+			# coming at them is a skull and not a purple smear.
+			_stroke(_air_layer, boil, Ramp.GRAVE, b.position - dir * 17.0 * gone, ang,
+				Vector2(29.0 * gone, 15.0), 0.98, 0.04, 0.92)
+			var head := b.size * 1.55
+			_stroke(_air_layer, Brush.SKULL, Ramp.BONE, b.position, b.angle,
+				Vector2(head, head), 1.06, 0.0, 1.0)
 		"sever":
 			_stroke(_air_layer, Brush.CRESCENT_THIN, Ramp.MOONSTONE, b.position - dir * 3.0, ang,
 				Vector2(15.0, 17.0), 1.0, 0.0, 0.92)
@@ -1121,7 +1135,13 @@ func trail(b: Bullet, light: LightField) -> void:
 			h.hot = 0.6
 
 
+# Where not to paint. Without this the best moments are the worst to play:
+# the middle of your own explosion is exactly where you are standing.
+func keep_clear_of(body: Vector4) -> void:
+	_paint_high.set_shader_parameter("you", body)
+
+
 func aim_at_world(world_xf: Transform2D, pixels: float) -> void:
-	for m: ShaderMaterial in [_paint, _ink]:
+	for m: ShaderMaterial in [_paint, _paint_high, _ink]:
 		m.set_shader_parameter("origin", world_xf.origin * pixels)
 		m.set_shader_parameter("zoom", world_xf.x.length() * pixels)
