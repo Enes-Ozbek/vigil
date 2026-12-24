@@ -43,6 +43,17 @@ var _anim: SpriteAnim = null
 var _face_left := false
 var _drawn_hurt := false
 
+# Arrows that stopped in this body and stayed there. Each is stored in the
+# sprite's UNFLIPPED space, so they turn with the creature when it turns.
+# They fall away when it starts to die -- arrows hanging in the air over a
+# corpse that has collapsed out from under them reads as a bug.
+var _stuck: Array = []
+
+# Where the drawn body actually is, per archetype: the position is the feet for
+# a walker, and an arrow stuck in the feet looks like it missed. Measured once
+# from the first run frame and cached. Rect2 in local, unflipped space.
+static var _body_rects := {}
+
 
 func _ready() -> void:
 	z_index = -1
@@ -200,10 +211,84 @@ func begin_death() -> void:
 	if is_dying:
 		return
 	is_dying = true
+	if not _stuck.is_empty():
+		_stuck.clear()
+		queue_redraw()
 	var anims: Dictionary = kind.get("anims", {})
 	if _anim != null and anims.has("death"):
 		_anim.loop = false
 		_anim.play("death", anims["death"], true)
+
+
+# How many arrows a body holds before the oldest drops out. Bigger things hold
+# more, so a boss ends a fight looking like a pincushion.
+func _max_stuck() -> int:
+	return clampi(int(radius * 0.4), 3, 8)
+
+
+func _body_rect() -> Rect2:
+	var id := String(kind.get("id", ""))
+	if _body_rects.has(id):
+		return _body_rects[id]
+	var r := Rect2(-radius, -radius, radius * 2.0, radius * 2.0)
+	if _anim != null and _anim.texture != null:
+		var img := _anim.texture.get_image()
+		if img != null:
+			var fs := _anim.frame_size
+			var cell := img.get_region(Rect2i(0, _anim.row * fs.y, fs.x, fs.y))
+			var used := cell.get_used_rect()
+			if used.size.x > 0 and used.size.y > 0:
+				r = Rect2((Vector2(used.position) - _anim.pivot) * _anim.scale,
+					Vector2(used.size) * _anim.scale)
+	_body_rects[id] = r
+	return r
+
+
+# Lodge a spent arrow in the body. Where it lands is chosen, not measured: the
+# hit test is a circle round the feet, so the real contact point says nothing
+# useful about where on the ARTWORK the arrow should be.
+func stick_arrow(b: Bullet) -> void:
+	if b.texture == null or is_dying:
+		return
+	var body := _body_rect()
+	var dir := b.velocity.normalized()
+	if dir == Vector2.ZERO:
+		return
+	# Somewhere in the middle of the body, spread so a volley does not stack
+	# every arrow on one pixel.
+	# Work in what is on screen, then store it unflipped.
+	var c := body.get_center()
+	if _face_left:
+		c.x = -c.x
+	var spread := body.size * Vector2(0.28, 0.3)
+	var anchor := c + Vector2(randf_range(-spread.x, spread.x), randf_range(-spread.y, spread.y))
+	# The head sinks in past the anchor; the shaft trails back the way it came.
+	var cr := Bullet.content_rect(b.texture)
+	var k := b.size * b.art_scale / maxf(maxf(float(cr.size.x), float(cr.size.y)) * 0.5, 1.0)
+	var length := float(maxi(cr.size.x, cr.size.y)) * k
+	var at := anchor - dir * length * 0.2
+	var ang := dir.angle() - b.art_forward
+	if _face_left:
+		at.x = -at.x
+		ang = PI - ang
+	_stuck.append({"tex": b.texture, "at": at, "ang": ang, "k": k,
+		"centre": Vector2(cr.position) + Vector2(cr.size) * 0.5})
+	while _stuck.size() > _max_stuck():
+		_stuck.pop_front()
+	queue_redraw()
+
+
+func _draw_stuck() -> void:
+	for s in _stuck:
+		var at: Vector2 = s["at"]
+		var ang: float = s["ang"]
+		if _face_left:
+			at.x = -at.x
+			ang = PI - ang
+		var k: float = s["k"]
+		draw_set_transform(at, ang, Vector2(k, k))
+		draw_texture(s["tex"], -Vector2(s["centre"]))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func death_finished() -> bool:
@@ -216,6 +301,7 @@ func _draw() -> void:
 	if _anim != null:
 		var tint := Color(1.0, 0.45, 0.45) if _hurt_flash > 0.0 else Color.WHITE
 		_anim.draw_on(self, Vector2.ZERO, _face_left, tint)
+		_draw_stuck()
 		return
 
 	# No art for this archetype yet.
@@ -224,3 +310,4 @@ func _draw() -> void:
 		return
 	draw_circle(Vector2.ZERO, radius, Palette.VOID_LIT)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 20, Palette.BLOOD, 2.0)
+	_draw_stuck()

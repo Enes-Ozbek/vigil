@@ -375,6 +375,15 @@ func effective_pierce(bolt: Dictionary, w: Weapon) -> int:
 	return maxi(0, int(bolt.get("pierce", w.data.get("pierce", 0))) + pierce_bonus)
 
 
+# Whether pierce is worth anything to this character at all.
+func can_pierce() -> bool:
+	for w in weapons:
+		for bolt in w.bolts():
+			if not w.bolt_is_melee(bolt) and not bool(bolt.get("no_pierce", false)):
+				return true
+	return false
+
+
 func effective_bounces(bolt: Dictionary) -> int:
 	return maxi(0, int(bolt.get("bounces", 0)) + bounce_bonus)
 

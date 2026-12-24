@@ -858,6 +858,8 @@ func _shoot(w: Weapon, bolt: Dictionary, targets: Array) -> void:
 			b.texture = SpriteAnim.texture_for(sprite)
 			b.align_to_velocity = bool(bolt.get("align", false))
 			b.art_forward = float(bolt.get("art_forward", -PI * 0.5))
+			b.art_scale = float(bolt.get("art_scale", 1.0))
+			b.sticks = bool(bolt.get("sticks", false))
 			b.frames = int(bolt.get("frames", 1))
 			b.frame_size = bolt.get("frame", Vector2i.ZERO)
 			b.fps = float(bolt.get("fps", 12.0))
@@ -1047,6 +1049,8 @@ func _move_bullets(delta: float) -> void:
 					break
 
 				if b.pierce <= 0:
+					if b.sticks and e.hp > 0:
+						e.stick_arrow(b)
 					spent.append(b)
 					break
 				b.pierce -= 1
@@ -1405,6 +1409,10 @@ func _roll_one(tier: int, used: Dictionary) -> Dictionary:
 			if used.has(p["id"]):
 				continue
 			if int(pact_counts.get(p["id"], 0)) >= MAX_STACKS:
+				continue
+			# Boneshear does nothing for a character none of whose bolts can
+			# pierce -- the Poacher's arrows stop in the first body by design.
+			if p["id"] == "boneshear" and not player.can_pierce():
 				continue
 			pool.append(p)
 		if not pool.is_empty():
