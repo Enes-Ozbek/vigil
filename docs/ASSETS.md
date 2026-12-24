@@ -20,6 +20,8 @@ here needs licence checking — see [STATUS.md](STATUS.md).
 | Cursed Chest | `assets/chest/*.png` | one PNG per animation, **64x64** strips | The boss drop |
 | Poacher | `assets/poacher.png` | 12 x 3 grid of **108x108**, rendered from a rig | The Poacher |
 | Bone arrow | `assets/poacher_arrow.png` | 36x9, points right | Bone Arrow and Spite projectiles |
+| Everything in `assets/look/` | see [Made by scripts](#made-by-scripts) | | The room, the effects, the pickups |
+| Lettering | `assets/fonts/*.woff2` | | Every word in the game |
 
 ## Row maps
 
@@ -62,6 +64,33 @@ dormant and rises).
 **Mad Ghost is imported but unused.** Its unsheathe / attack / sheathe trio
 suits a wind-up attacker, which is a better fit for a future archetype than for
 anything on the current roster.
+
+## Made by scripts
+
+The room and everything that burns in it. [STYLE.md](STYLE.md) says why it looks
+the way it does; this is where it comes from. Each script needs only Python with
+`numpy` and `Pillow`, always produces the same picture, and writes into
+`assets/look/`:
+
+| Script | Makes | What it is |
+|---|---|---|
+| `tools/build_chapel_floor.py` | `chapel.png`, `chapel_n.png` | the painted floor, and the map of which way each stone leans that lets light catch its edges |
+| `tools/build_chapel_props.py` | `windows.png`, `candles.png`, `flame.png`, `gobo.png` | the windows, the candles, and the shape window light falls in |
+| `tools/build_vfx_atlas.py` | `fx.png`, `ramps.png` | 41 brushes with no colour in them, and 16 rows of colour with no shape in them |
+| `tools/build_pickups.py` | `pickups.png`, `alms.png` | motes, coins, the alms chest |
+| `tools/build_necromancer.py` | `necromancer_ember.png` | the Necromancer with a red flame relit the colour of the Cinder |
+
+- **The Necromancer's original sheet is untouched.** Only the flame, the chest
+  and the skull's glow are recoloured, because red means "this hurts you" now
+  and the first character you pick was covered in it. To go back, point `NECRO`
+  in `characters.gd` at `res://assets/necromancer.png`.
+- `fx.png` needs its mipmaps, which its `.import` file turns on. Without them a
+  brush drawn small breaks up into dots.
+- Changing a colour means changing a row in `RAMPS` and running one script.
+  Every effect made of that material changes with it.
+
+**Lettering** is Grenze and Grenze Gotisch by Omnibus-Type, under the SIL Open
+Font License 1.1. The licence texts sit beside the fonts and have to stay there.
 
 ## Sound
 

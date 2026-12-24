@@ -66,8 +66,14 @@ static var _here: Look = null
 # knows what a creature is made of. Outside a run -- the balance sim builds
 # enemies with no room to stand in -- there is nothing to give, and that is fine.
 static func dress(ci: CanvasItem, id := "") -> void:
-	if _here != null:
-		ci.material = _here._special_mats.get(id, _here.creature_mat)
+	if _here == null:
+		return
+	var m: ShaderMaterial = _here._special_mats.get(id, _here.creature_mat)
+	if ci is Player:
+		# The same stuff as anybody else, with a light of its own to carry.
+		m = m.duplicate()
+		_here._special_mats["you"] = m
+	ci.material = m
 
 
 func setup(owner_main: Node2D) -> void:
@@ -297,6 +303,8 @@ func _carry_a_light(player: Player) -> void:
 	var alive := 1.0 - smoothstep(0.0, 0.55, _dark)
 	light.lamp(player.position + Vector2(0.0, -14.0), lerpf(150.0, 235.0, hp),
 		Color(1.0, 0.76, 0.47), lerpf(0.80, 1.30, hp) * alive)
+	var edge := Color(1.0, 0.74, 0.36) * (lerpf(0.45, 0.85, hp) * alive)
+	(_special_mats["you"] as ShaderMaterial).set_shader_parameter("halo", Vector3(edge.r, edge.g, edge.b))
 	for e: Enemy in main.enemies:
 		var d: float = e.position.distance_to(player.position)
 		if d < 170.0:

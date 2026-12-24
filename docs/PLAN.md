@@ -94,6 +94,11 @@ number is?* If it is the second, it is filler.
 
 ## 6. Art and audio
 
+> This is the plan as it was made, before there was any art. The direction the
+> game actually took is in [STYLE.md](STYLE.md). It keeps the silhouettes and
+> the rim light, and drops "near-black background" and "three colors, total":
+> black creatures on a black floor could not be seen.
+
 **Stay on colored shapes through Milestone 3.** No exceptions. Art before the
 game is fun is the most common way solo projects die.
 

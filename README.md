@@ -11,7 +11,7 @@ with a cost, and try a different build on the next run.
 
 Captured from the running project at 1920x1080:
 
-![The Long Vigil main menu](docs/screenshots/menu.png)
+![The Long Vigil main menu: one pane of the rose window for every vigil you have ever held](docs/screenshots/menu.png)
 
 ![Character select](docs/screenshots/character-select.png)
 
@@ -75,8 +75,9 @@ world scaled by 2x, while the HUD stays at native resolution.
 | `pacts.gd` | Pact data and modifiers |
 | `chapel.gd` / `upgrades.gd` | Between-run upgrades |
 | `menu.gd` / `menu.tscn` | Main and pause menus |
-| `dungeon.gd` | Procedural arena floor |
-| `palette.gd` / `ui_theme.gd` | Shared visual styling |
+| `dungeon.gd` | The arena: floor, windows, candles |
+| `look/` | Everything about how it looks: light, effects, HUD, screens ([style guide](docs/STYLE.md)) |
+| `palette.gd` / `ui_theme.gd` | Shared colours and controls |
 | `tools/smoke_test.gd` | End-to-end state and character check |
 | `tools/balance_sim.gd` | Headless balance simulation |
 
@@ -102,6 +103,7 @@ godot --headless --path . -s tools/balance_sim.gd
 
 - [Project status](docs/STATUS.md)
 - [Development plan](docs/PLAN.md)
+- [Style guide](docs/STYLE.md): the art direction, and how to add an effect
 - [Balance notes](docs/BALANCE.md)
 - [Meta progression](docs/META.md)
 - [Asset notes](docs/ASSETS.md)

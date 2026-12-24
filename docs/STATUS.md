@@ -146,13 +146,12 @@ lifetime / count, life steal, revival, crit chance and damage, dodge (capped
 - Upgrades write the same modifier fields a pact does
 
 ### Screens
-**The main menu is a dark room, not a title card.** Four braziers breathe on
-their own clocks (the same construction the dungeon floor uses, so the menu
-reads as a place in the same building), blood finds its way down from above the
-screen, ash drifts, the dark leans in at the edges — and **eyes open in it**.
-They open somewhere, hold on you, close, and open somewhere else; an eye that
-returns to the same spot is a decoration, one that moves is something walking.
-They stay out of the middle third, where the text lives.
+**The main menu is the chapel, seen from the door.** The rose window hangs at the
+far end with one pane lit for every vigil you have ever held, counted out one at
+a time as the menu opens, each throwing its own colour down the floor. Whoever
+you last played is standing in it. The eye in the middle follows the mouse. A
+new profile gets a dark window and the fifteenth pane is a full sunrise, so the
+first thing on screen is always how far you have got.
 
 Main menu, pause menu (same scene, two modes), settings (fullscreen, vsync,
 reach ring, SFX and music volume — saved), character select, pact screen,
@@ -211,16 +210,25 @@ exempt, because the HUD's level bar owns it.
   rectangle marking what is already on screen** — you can see that by looking at
   it. Everything drawn is something you cannot otherwise know. Chests are
   squares and everything alive is a circle, because at three pixels shape
-  carries further than hue. The frame is chapel masonry (`PIT` inside,
-  `WALL_CAP` edge, bone corner ticks) rather than UI chrome. It hides itself at
+  carries further than hue. It hides itself at
   `MAP_SCREENS` 1x1, where the whole arena is already on screen.
 - **The vigil clock is top centre**, and reddens and swells over the last ten
   seconds so "nearly through" arrives in peripheral vision. The boss bar sits
   below it and carries its name inside itself rather than under it.
-- Three-hue palette (void / ash / blood) with two deliberate exceptions: soul
-  motes are green-gold, pact rarity is grey / green / orange
-- Procedural dungeon floor: flagstones, cracks, rubble, masonry walls, six
-  braziers each breathing on its own phase, vignette
+- **The whole look has a written direction now: [STYLE.md](STYLE.md).** Stained
+  glass at night. Gold is you, indigo is the room, ruby is what hurts you, and
+  whose a thing is can be read off its heart: yours light, theirs dark.
+- **The room is lit, not drawn.** One small picture of where the light is,
+  redrawn every frame (`look/light_field.gd`), and the floor and the creatures
+  are multiplied by it. So a Cinder going off lights the faces of the things
+  around it without any code to make that happen, and your own lamp shrinks
+  with your health.
+- **The night passes.** Vigil 1 is dusk and vigil 15 is first light, with the
+  window light crossing the floor in between. Bosses, hordes and elites each
+  change the weather in the room.
+- **Every attack, hit, death and pickup has an effect** (`look/vfx.gd`), each as
+  loud as it is important and no louder. Areas are ringed at the radius that is
+  actually used to decide who was hit.
 - **Everything you are offered is dealt as a card.** Pacts, chest cards and
   level-up rewards all use the same inked parchment from `card_face.gd` — a
   hand of **three**, upright and side by side. Pacts used to be four wide bars
@@ -231,9 +239,6 @@ exempt, because the HUD's level bar owns it.
   dried blood for Common, verdigris for Grim, tarnished gold for Damned. Either
   signal alone would do; both means it survives a glance and survives
   colourblindness. The selected card's gilding takes the tier's colour too.
-- **Impact blasts** — the first hit feedback in the game beyond a flash. Drawn on
-  their own node under the world, so they inherit its transform instead of
-  converting coordinates by hand.
 - 1920x1080, with gameplay in a 960x540 world scaled 2x so sprites get a clean
   integer blow-up and the HUD stays crisp
 
@@ -250,6 +255,8 @@ exempt, because the HUD's level bar owns it.
 - `tools/targeting_check.gd` — proves bolts spread across the crowd, that
   nothing is shot at twice over, and that no damage reservation leaks
 - `tools/build_sfx.py` — derives all 16 sound effects from six recordings
+- `tools/build_chapel_floor.py`, `build_chapel_props.py`, `build_vfx_atlas.py`,
+  `build_pickups.py`, `build_necromancer.py` — paint everything in `assets/look/`
 - Two sprite-strip assemblers
 
 **Analysis tools must set `RunSave.suspended = true`.** Anything that

@@ -23,6 +23,7 @@ uniform float white_glow = 0.0;           // 1 if this sheet's whites are light,
 uniform vec3 white_is = vec3(1.0);        // ...and then whose light it is
 uniform vec3 moon = vec3(0.35, 0.42, 0.75);
 uniform vec3 burn_edge : source_color = vec3(1.0, 0.35, 0.25);   // the rim of a dissolve
+uniform vec3 halo = vec3(0.0);            // light this one carries itself, all the way round
 
 const vec3 LUMA = vec3(0.30, 0.55, 0.15);
 
@@ -90,6 +91,18 @@ void fragment() {
 	glow += moon * top_edge * 0.36;
 	// A pale thing is already lit; it is the black ones that need the edge.
 	glow *= rim * (1.0 - 0.75 * smoothstep(0.35, 0.85, hi));
+
+	// Everyone else is lit from one side, by whatever is nearest. Whoever is
+	// carrying the light has it on every edge, which is how you pick yourself
+	// out of a room full of tall black robes. Less at the feet, where a figure
+	// ought to belong to the floor.
+	if (halo.r > 0.0) {
+		vec2 px = vec2(TEXTURE_PIXEL_SIZE.x, 0.0);
+		vec2 py = vec2(0.0, TEXTURE_PIXEL_SIZE.y);
+		float open = 1.0 - min(min(texture(TEXTURE, UV + px).a, texture(TEXTURE, UV - px).a), texture(TEXTURE, UV - py).a);
+		float under = 1.0 - texture(TEXTURE, UV + py).a;
+		glow = max(glow, halo * max(open, under * 0.35));
+	}
 
 	vec3 col = mix(body + glow, own * 1.12, ember);
 
